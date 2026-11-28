@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+sqlalchemy>=2.0
+pymysql
+alembic
+argon2-cffi
+pyjwt
+cryptography
+pydantic>=2

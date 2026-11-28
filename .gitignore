@@ -1,0 +1,19 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.pem
+*.db
+__pycache__/
+*.pyc
+.pytest_cache/
+certs/
+backups/
+# Added before publishing
+venv/
+.venv/
+*.zip
+*.log
+*.key
+*.csv
