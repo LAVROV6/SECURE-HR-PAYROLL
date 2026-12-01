@@ -17,3 +17,8 @@ venv/
 *.log
 *.key
 *.csv
+# AI assistant files
+claude.md
+CLAUDE.md
+.claude/
+.vscode/
