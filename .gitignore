@@ -17,3 +17,6 @@ venv/
 *.log
 *.key
 *.csv
+CLAUDE.md
+claude.md
+CLAUDE.local.md
