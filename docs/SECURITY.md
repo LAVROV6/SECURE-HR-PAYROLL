@@ -7,7 +7,8 @@ Every mechanism below is implemented in the code shown and covered by an automat
 | Mechanism | Implementation | Tests |
 |---|---|---|
 | Password hashing | Argon2id (`argon2-cffi` defaults), `app/security.py`. Unknown users are checked against a dummy hash so timing is the same | `test_wrong_password_fails_and_is_audited`, `test_unknown_user_same_error`, `test_admin_creates_user_with_password_policy` (hash starts with `$argon2id$`) |
-| Password policy | ≥ 12 characters, 3 of 4 character classes (admin-created and reset passwords) | `test_admin_creates_user_with_password_policy` |
+| Password policy | ≥ 8 characters with an uppercase letter, a lowercase letter and a digit (every assigned or chosen password, `security.password_problem`) | `test_password_policy`, `test_admin_creates_user_with_password_policy` |
+| Forgot password / temporary passwords | user requests a reset, admin assigns a temporary password that is delivered with RSA-OAEP (SHA-256, 2048-bit) to the requester's browser key and stored only as Argon2id; must be changed at first login. See [PASSWORD_RESET.md](PASSWORD_RESET.md) | `tests/test_password_reset.py` |
 | Login | username + password only (two-factor authentication was removed on 27 Nov 2026; migration 0011). A correct password issues the access/refresh tokens and resets the failure counter | `test_password_login_issues_tokens_and_is_audited`, `test_successful_login_resets_failed_count`, `test_mfa_endpoints_removed` |
 | JWT | HS256, `typ` claim checked, `exp` enforced. Access 15 min, refresh 7 days | `test_expired_access_token_rejected`, `test_forged_token_rejected`, `test_alg_none_token_rejected` |
 | Refresh tokens | random, stored as SHA-256, rotated on every use. Reuse of an old token revokes all sessions (theft detection) | `test_refresh_rotation_and_reuse_detection` |

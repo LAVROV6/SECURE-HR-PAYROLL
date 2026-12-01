@@ -1,18 +1,20 @@
+import base64
+import secrets
 import uuid
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .. import rate_limit, security
 from ..audit import audit, client_ip
 from ..config import settings
-from ..crypto import load_public_key, server_public_pem
+from ..crypto import key_fingerprint, load_public_key, server_public_pem
 from ..db import get_db
-from ..deps import access_user, user_permissions
-from ..models import RefreshToken, User, UserPublicKey
-from ..security import DUMMY_HASH, verify_password
+from ..deps import access_user, signed_user, user_permissions
+from ..models import PasswordResetRequest, RefreshToken, User, UserPublicKey
+from ..security import DUMMY_HASH, hash_password, password_problem, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 GENERIC = "Invalid credentials"
@@ -32,6 +34,20 @@ class KeyIn(BaseModel):
     device_label: str | None = None
 
 
+class ResetRequestIn(BaseModel):
+    username: str = Field(max_length=100)
+    public_key_pem: str = Field(max_length=4000)  # requester's RSA-OAEP public key (>= 2048 bits)
+
+
+class ResetStatusIn(BaseModel):
+    request_id: str = Field(max_length=64)
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(max_length=128)
+    new_password: str = Field(max_length=128)
+
+
 def _register_failure(db, user):
     user.failed_count += 1
     if user.failed_count >= settings.max_failures:
@@ -45,7 +61,8 @@ def _issue_tokens(db, user):
     db.add(RefreshToken(user_id=user.id, token_hash=h,
                         expires_at=datetime.utcnow() + timedelta(days=settings.refresh_days)))
     return {"access_token": access, "refresh_token": raw, "token_type": "bearer",
-            "role": user.role.name, "username": user.username, "permissions": sorted(user_permissions(user))}
+            "role": user.role.name, "username": user.username, "permissions": sorted(user_permissions(user)),
+            "must_change_password": user.must_change_password}
 
 
 @router.get("/server-key")
@@ -138,5 +155,65 @@ def revoke_key(key_id: str, request: Request, user: User = Depends(access_user),
     key.revoked_at = datetime.utcnow()
     audit(db, "auth.key_revoke", "SUCCESS", user=user, request=request, resource_type="public_key",
           resource_id=key_id)
+    db.commit()
+    return {"ok": True}
+
+
+# ---- forgot password: request -> admin assigns a temporary password -> requester collects it ----
+@router.post("/password-reset")
+def request_password_reset(body: ResetRequestIn, request: Request, db: Session = Depends(get_db)):
+    """Unauthenticated. The response is identical whether or not the username exists."""
+    if not rate_limit.allow(f"reset:{client_ip(request)}", settings.login_rate_limit):
+        raise HTTPException(429, "Too many attempts")
+    try:
+        fingerprint = key_fingerprint(body.public_key_pem)
+    except Exception:
+        raise HTTPException(422, "A valid RSA public key (PEM, >= 2048 bits) is required")
+    public_id = secrets.token_urlsafe(32)
+    user = db.query(User).filter_by(username=body.username).first()
+    if user is not None and user.is_active:
+        db.add(PasswordResetRequest(public_id=public_id, user_id=user.id, public_key_pem=body.public_key_pem,
+                                    key_fingerprint=fingerprint, status="PENDING"))
+    audit(db, "auth.password_reset_request", "SUCCESS" if user is not None else "FAILURE", user=user,
+          request=request, username_attempted=body.username[:100],
+          failure_reason=None if user is not None else "unknown user")
+    db.commit()
+    return {"request_id": public_id, "key_fingerprint": fingerprint}
+
+
+@router.post("/password-reset/status")
+def password_reset_status(body: ResetStatusIn, request: Request, db: Session = Depends(get_db)):
+    """The request_id is the requester's secret handle. An APPROVED request returns the temporary password
+    as base64 RSA-OAEP ciphertext exactly once; only the matching private key can read it."""
+    if not rate_limit.allow(f"reset:{client_ip(request)}", settings.login_rate_limit):
+        raise HTTPException(429, "Too many attempts")
+    r = db.query(PasswordResetRequest).filter_by(public_id=body.request_id).first()
+    if r is None:
+        return {"status": "PENDING"}  # unknown ids look pending, so they reveal nothing
+    out = {"status": r.status}
+    if r.status == "APPROVED":
+        out["encrypted_password"] = base64.b64encode(r.encrypted_password).decode()
+        out["algorithm"] = "RSA-OAEP-SHA256"
+        r.status, r.encrypted_password = "COLLECTED", None
+        audit(db, "auth.password_reset_collect", "SUCCESS", user=r.user, request=request,
+              resource_type="password_reset_request", resource_id=r.id)
+        db.commit()
+    return out
+
+
+@router.post("/change-password")
+async def change_password(body: ChangePasswordIn, request: Request, db: Session = Depends(get_db)):
+    user = await signed_user(request, db)
+    if not verify_password(user.password_hash, body.current_password):
+        audit(db, "auth.change_password", "FAILURE", user=user, request=request, failure_reason="bad current password")
+        db.commit()
+        raise HTTPException(400, "Current password is wrong")
+    if problem := password_problem(body.new_password):
+        raise HTTPException(422, problem)
+    if body.new_password == body.current_password:
+        raise HTTPException(422, "The new password must differ from the current one")
+    user.password_hash = hash_password(body.new_password)
+    user.must_change_password = False
+    audit(db, "auth.change_password", "SUCCESS", user=user, request=request, signed=True)
     db.commit()
     return {"ok": True}

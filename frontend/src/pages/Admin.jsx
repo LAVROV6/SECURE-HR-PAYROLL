@@ -1,9 +1,5 @@
 import { useState } from 'react'
-import { Card, Field, Notice, Table, useAction, useLoad } from '../components/ui.jsx'
-
-const strongEnough = (pw) => pw.length >= 12 &&
-  [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length >= 3
-const PW_HINT = 'At least 12 characters with 3 of: lowercase, uppercase, digit, symbol.'
+import { Card, Field, Notice, PW_HINT, Table, strongEnough, useAction, useLoad } from '../components/ui.jsx'
 
 function Overview({ api }) {
   const users = useLoad(() => api.get('/users'))
@@ -33,6 +29,53 @@ function Overview({ api }) {
   )
 }
 
+// Forgot-password requests. The temporary password is encrypted server-side with the REQUESTER's RSA public key,
+// so only their browser can read it; the fingerprint check stops someone requesting a reset for another account.
+function ResetRequests({ api, onChange }) {
+  const reqs = useLoad(() => api.get('/password-reset-requests'))
+  const [sel, setSel] = useState(null)
+  const [pw, setPw] = useState('')
+  const [verified, setVerified] = useState(false)
+  const [msg, act] = useAction()
+  const [err, setErr] = useState(null)
+  const close = () => { setSel(null); setPw(''); setVerified(false); setErr(null) }
+  const approve = async (e) => {
+    e.preventDefault()
+    setErr(null)
+    if (!verified) return setErr('Confirm the fingerprint with the user first (phone or in person).')
+    if (!strongEnough(pw)) return setErr(`Password: ${PW_HINT}`)
+    if (await act(() => api.post(`/password-reset-requests/${sel.id}/approve`, { password: pw, fingerprint_verified: true }),
+      `Temporary password set for ${sel.username}. They can now collect it in their browser.`)) { close(); reqs.reload(); onChange() }
+  }
+  const reject = async (r) => {
+    if (await act(() => api.post(`/password-reset-requests/${r.id}/reject`, {}), `Request from ${r.username} rejected.`)) reqs.reload()
+  }
+  if (!reqs.loading && !reqs.data?.length && !msg.ok) return null
+  const fp = (f) => <code style={{ wordBreak: 'break-all' }}>{f.match(/.{1,4}/g).join(' ')}</code>
+  return (
+    <Card title="Password reset requests">
+      <Notice error={err || msg.error || reqs.error} ok={!err && msg.ok} />
+      {sel && (
+        <form className="row wrap" onSubmit={approve} noValidate>
+          <p>Ask <b>{sel.username}</b> to read their key fingerprint; it must be exactly {fp(sel.key_fingerprint)}</p>
+          <label className="row"><input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} /> Fingerprint matches</label>
+          <Field label="Temporary password"><input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+          <button disabled={msg.busy}>Assign</button>
+          <button type="button" className="link" onClick={close}>Cancel</button>
+        </form>
+      )}
+      <Table loading={reqs.loading} rows={reqs.data} empty="No pending requests." columns={[
+        { key: 'username', label: 'User' },
+        { label: 'Requested', render: (r) => r.created_at.replace('T', ' ').slice(0, 16) },
+        { label: 'Key fingerprint', render: (r) => fp(r.key_fingerprint) },
+        { label: 'Actions', render: (r) => api.can('user:update') && r.username !== api.user?.username && (<>
+          <button className="small" onClick={() => { close(); setSel(r) }}>Assign temporary password</button>
+          <button className="small" disabled={msg.busy} onClick={() => reject(r)}>Reject</button></>) },
+      ]} />
+    </Card>
+  )
+}
+
 function Users({ api }) {
   const users = useLoad(() => api.get('/users'))
   const roles = useLoad(() => api.get('/roles'))
@@ -58,7 +101,7 @@ function Users({ api }) {
     e.preventDefault()
     setFormErr(null)
     if (!strongEnough(newPw)) return setFormErr(`Password: ${PW_HINT}`)
-    if (await act(() => api.post(`/users/${pwFor.id}/reset-password`, { password: newPw }), `Password of ${pwFor.username} reset; their sessions were ended.`)) {
+    if (await act(() => api.post(`/users/${pwFor.id}/reset-password`, { password: newPw }), `Temporary password set for ${pwFor.username}; their sessions were ended and they must change it at next sign-in.`)) {
       setPwFor(null); setNewPw('')
     }
   }
@@ -92,6 +135,7 @@ function Users({ api }) {
         </Card>
       )}
       <Notice error={formErr || msg.error} ok={!formErr && msg.ok} />
+      <ResetRequests api={api} onChange={users.reload} />
       <Card title="Accounts">
         <Notice error={users.error} />
         <Table loading={users.loading} rows={users.data} columns={[
@@ -100,7 +144,7 @@ function Users({ api }) {
             <select aria-label={`Role of ${u.username}`} value={u.role} disabled={u.role === 'EMPLOYEE'} onChange={(e) => changeRole(u, e.target.value)}>
               {roleNames.filter((r) => r !== 'EMPLOYEE' || u.role === 'EMPLOYEE').map((r) => <option key={r}>{r}</option>)}</select>) : u.role) },
           { label: 'Last login', render: (u) => (u.last_login_at || '').replace('T', ' ').slice(0, 16) },
-          { label: 'Active', render: (u) => (u.is_active ? 'yes' : 'no') },
+          { label: 'Active', render: (u) => (u.is_active ? 'yes' : 'no') + (u.must_change_password ? ' (temporary password)' : '') },
           { label: 'Actions', render: (u) => (
             <>
               {api.can('user:update') && u.id !== api.userId && (

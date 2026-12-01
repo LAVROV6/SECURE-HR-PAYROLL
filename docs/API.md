@@ -23,16 +23,22 @@ Error codes: `401` not signed in / bad or replayed signature, `403` missing perm
 | POST | `/auth/keys` | (Bearer access) `{public_key_pem, device_label}` → `{key_id}` |
 | POST | `/auth/keys/{key_id}/revoke` | (Bearer access) revoke own signing key |
 | POST | `/auth/logout` | (Bearer access) revoke refresh tokens |
+| POST | `/auth/password-reset` | `{username, public_key_pem}` (RSA ≥ 2048) → `{request_id, key_fingerprint}`. Same answer for unknown users |
+| POST | `/auth/password-reset/status` | `{request_id}` → `{status}`; when approved, once: `{encrypted_password (base64 RSA-OAEP-SHA256), algorithm}` |
+| POST | `/auth/change-password` | (signed) `{current_password, new_password}`. Clears `must_change_password` |
 
 ## Protected
 
 | Method | Path | Permission | Body / notes |
 |---|---|---|---|
 | GET | `/me` | `department:read` | current user, role, permissions |
-| POST | `/users` | `user:create` | `{username, password, role}`. Password ≥ 12 chars, 3 classes |
+| POST | `/users` | `user:create` | `{username, password, role}`. Password ≥ 8 chars with upper, lower, digit |
 | GET | `/users` | `user:read` | |
 | PATCH | `/users/{user_id}` | `user:update` | `{role?, is_active?}`. Not on yourself |
-| POST | `/users/{user_id}/reset-password` | `user:update` | `{password}`. Unlocks the account, ends sessions |
+| POST | `/users/{user_id}/reset-password` | `user:update` | `{password}`. Temporary: unlocks the account, ends sessions, forces a change at next login |
+| GET | `/password-reset-requests?status=PENDING` | `user:read` | forgot-password requests with key fingerprints |
+| POST | `/password-reset-requests/{id}/approve` | `user:update` | `{password, fingerprint_verified: true}` |
+| POST | `/password-reset-requests/{id}/reject` | `user:update` | |
 | GET | `/roles` | `role:read` | roles with permissions + catalogue |
 | PUT | `/roles/{role_id}/permissions` | `role:update` | `{permissions: [...]}`. Not your own role |
 | POST | `/departments` | `department:create` | `{code, name}` |

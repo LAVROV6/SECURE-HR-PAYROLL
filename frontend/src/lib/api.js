@@ -92,7 +92,8 @@ export class ApiClient {
       body: { public_key_pem: await exportPublicPem(this.keyPair.publicKey), device_label: 'browser session' },
     })
     this.keyId = reg.key_id
-    this.user = { id: this.userId, role: d.role, username: d.username, permissions: d.permissions }
+    this.user = { id: this.userId, role: d.role, username: d.username, permissions: d.permissions,
+      mustChangePassword: !!d.must_change_password }
     return this.user
   }
 

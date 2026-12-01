@@ -22,6 +22,7 @@ A distributed web application for university staff records and payroll with thre
 | [docs/MYSQL_SETUP.md](docs/MYSQL_SETUP.md) | MySQL 8 install, accounts, grants, backup |
 | [docs/DEPLOYMENT_TWO_COMPUTERS.md](docs/DEPLOYMENT_TWO_COMPUTERS.md) | server + client computers, TLS, firewall |
 | [docs/SECURITY.md](docs/SECURITY.md) | security architecture and the test for each mechanism |
+| [docs/PASSWORD_RESET.md](docs/PASSWORD_RESET.md) | forgot password: RSA-OAEP delivery, Argon2id storage, key lifecycle |
 | [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) | tables, constraints, encrypted columns, payroll formula |
 | [docs/API.md](docs/API.md) | every endpoint and its permission |
 | [docs/TESTING_REPORT.md](docs/TESTING_REPORT.md) | what was tested, how, and the results |
@@ -57,14 +58,16 @@ For the two-computer deployment follow [docs/DEPLOYMENT_TWO_COMPUTERS.md](docs/D
 
 Enter the username and the initial password printed by `app.seed`, then click *Sign in*.
 Lost the initial passwords? On the server, from `backend/`:
-`venv/bin/python -m tools.reset_password admin1 hr1 finance1 finance2` prints new ones (audit-logged).
+`venv/bin/python -m tools.reset_password admin1 hr1 finance1 finance2` prints new temporary ones (audit-logged;
+each user must choose a new password at first sign-in). Users can also click *Forgot password?* on the sign-in
+page; see [docs/PASSWORD_RESET.md](docs/PASSWORD_RESET.md).
 
 Import employees from a CSV (server console, from `backend/`):
 `venv/bin/python -m tools.import_employees_csv FILE.csv --dry-run`, then without `--dry-run`.
 See the top of `backend/tools/import_employees_csv.py` for the column mapping.
 
-Create more accounts in the Admin dashboard → *Users* (password ≥ 12 characters with 3 of: lowercase,
-uppercase, digit, symbol).
+Create more accounts in the Admin dashboard → *Users* (password ≥ 8 characters with an uppercase
+letter, a lowercase letter and a digit).
 
 ## How to test the three roles
 

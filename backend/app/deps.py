@@ -86,6 +86,8 @@ def user_permissions(user: User) -> set[str]:
 def require_permission(code: str):
     async def dep(request: Request, db: Session = Depends(get_db)) -> User:
         user = await signed_user(request, db)
+        if user.must_change_password:  # temporary password: only /auth/change-password is open
+            raise HTTPException(403, "Password change required")
         if code not in user_permissions(user):
             audit(db, "access.denied", "DENIED", user=user, request=request,
                   failure_reason=f"missing {code}", details={"path": request.url.path})

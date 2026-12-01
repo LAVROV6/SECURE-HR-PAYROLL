@@ -6,23 +6,35 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..audit import audit
+from ..crypto import rsa_encrypt
 from ..db import get_db
 from ..deps import require_permission, user_permissions
-from ..models import (AuditLog, Department, Employee, Permission, RefreshToken, Role, User,
-                      UserPublicKey)
-from ..security import hash_password
+from ..models import (AuditLog, Department, Employee, PasswordResetRequest, Permission, RefreshToken, Role,
+                      User, UserPublicKey)
+from ..security import hash_password, password_problem
 
 router = APIRouter(tags=["admin"])
 
 
-PASSWORD = Field(min_length=12, max_length=128)
+PASSWORD = Field(min_length=8, max_length=128)
 
 
 def _check_password_strength(pw: str):
-    classes = sum([any(c.islower() for c in pw), any(c.isupper() for c in pw),
-                   any(c.isdigit() for c in pw), any(not c.isalnum() for c in pw)])
-    if classes < 3:
-        raise HTTPException(422, "Password needs at least 3 of: lowercase, uppercase, digit, symbol")
+    if problem := password_problem(pw):
+        raise HTTPException(422, problem)
+
+
+def set_temporary_password(db, u: User, pw: str):
+    """Argon2id-hash an admin-assigned password, force a change at next login, unlock the account
+    and end every session/signing key the user has. Caller audits and commits."""
+    u.password_hash = hash_password(pw)
+    u.must_change_password = True
+    u.failed_count, u.locked_until = 0, None
+    now = datetime.utcnow()
+    for t in db.query(RefreshToken).filter_by(user_id=u.id, revoked_at=None):
+        t.revoked_at = now
+    for k in db.query(UserPublicKey).filter_by(user_id=u.id, revoked_at=None):
+        k.revoked_at = now
 
 
 class UserIn(BaseModel):
@@ -34,6 +46,11 @@ class UserIn(BaseModel):
 
 class PasswordIn(BaseModel):
     password: str = PASSWORD
+
+
+class ResetApproveIn(BaseModel):
+    password: str = PASSWORD
+    fingerprint_verified: bool = False  # admin confirmed the key fingerprint with the user out of band
 
 
 class UserPatch(BaseModel):
@@ -57,7 +74,7 @@ class DeptPatch(BaseModel):
 
 def _user_out(u):
     return {"id": u.id, "username": u.username, "role": u.role.name, "is_active": u.is_active,
-            "employee_id": u.employee_id,
+            "employee_id": u.employee_id, "must_change_password": u.must_change_password,
             "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None}
 
 
@@ -140,23 +157,70 @@ def patch_user(user_id: int, body: UserPatch, request: Request,
 @router.post("/users/{user_id}/reset-password")
 def reset_password(user_id: int, body: PasswordIn, request: Request,
                    actor=Depends(require_permission("user:update")), db: Session = Depends(get_db)):
-    """Sets a new initial password (handed to the user out of band), unlocks the account
-    and ends all of the user's sessions."""
+    """Sets a temporary password (handed to the user out of band, must be changed at next login),
+    unlocks the account and ends all of the user's sessions."""
     u = db.get(User, user_id)
     if u is None:
         raise HTTPException(404, "Not found")
     _check_password_strength(body.password)
-    u.password_hash = hash_password(body.password)
-    u.failed_count, u.locked_until = 0, None
-    now = datetime.utcnow()
-    for t in db.query(RefreshToken).filter_by(user_id=u.id, revoked_at=None):
-        t.revoked_at = now
-    for k in db.query(UserPublicKey).filter_by(user_id=u.id, revoked_at=None):
-        k.revoked_at = now
+    set_temporary_password(db, u, body.password)
     audit(db, "user.reset_password", "SUCCESS", user=actor, request=request, resource_type="user",
           resource_id=u.id, signed=True)
     db.commit()
     return {"ok": True}
+
+
+def _reset_out(r):
+    return {"id": r.id, "username": r.user.username, "status": r.status, "key_fingerprint": r.key_fingerprint,
+            "created_at": r.created_at.isoformat(), "decided_at": r.decided_at.isoformat() if r.decided_at else None}
+
+
+@router.get("/password-reset-requests")
+def list_reset_requests(status: str = "PENDING", actor=Depends(require_permission("user:read")),
+                        db: Session = Depends(get_db)):
+    q = db.query(PasswordResetRequest).filter_by(status=status).order_by(PasswordResetRequest.id.desc())
+    return [_reset_out(r) for r in q.limit(200)]
+
+
+def _pending_request(db, req_id):
+    r = db.get(PasswordResetRequest, req_id)
+    if r is None:
+        raise HTTPException(404, "Not found")
+    if r.status != "PENDING":
+        raise HTTPException(409, f"Request is already {r.status.lower()}")
+    return r
+
+
+@router.post("/password-reset-requests/{req_id}/approve")
+def approve_reset_request(req_id: int, body: ResetApproveIn, request: Request,
+                          actor=Depends(require_permission("user:update")), db: Session = Depends(get_db)):
+    """Assigns a temporary password: stored as an Argon2id hash for login, and delivered to the requester
+    only as RSA-OAEP ciphertext under the public key they submitted (the server keeps no plaintext)."""
+    r = _pending_request(db, req_id)
+    if not body.fingerprint_verified:
+        raise HTTPException(422, "Confirm the key fingerprint with the user before assigning a password")
+    if r.user_id == actor.id:
+        raise HTTPException(409, "You cannot approve your own reset request")
+    _check_password_strength(body.password)
+    set_temporary_password(db, r.user, body.password)
+    r.encrypted_password = rsa_encrypt(r.public_key_pem, body.password)
+    r.status, r.decided_at, r.decided_by = "APPROVED", datetime.utcnow(), actor.id
+    audit(db, "user.password_reset_approve", "SUCCESS", user=actor, request=request,
+          resource_type="password_reset_request", resource_id=r.id,
+          details={"target_user": r.user_id, "key_fingerprint": r.key_fingerprint}, signed=True)
+    db.commit()
+    return _reset_out(r)
+
+
+@router.post("/password-reset-requests/{req_id}/reject")
+def reject_reset_request(req_id: int, request: Request, actor=Depends(require_permission("user:update")),
+                         db: Session = Depends(get_db)):
+    r = _pending_request(db, req_id)
+    r.status, r.decided_at, r.decided_by = "REJECTED", datetime.utcnow(), actor.id
+    audit(db, "user.password_reset_reject", "SUCCESS", user=actor, request=request,
+          resource_type="password_reset_request", resource_id=r.id, details={"target_user": r.user_id}, signed=True)
+    db.commit()
+    return _reset_out(r)
 
 
 @router.get("/roles")

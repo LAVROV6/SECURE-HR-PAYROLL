@@ -4,17 +4,16 @@ Run on the SERVER only, from backend/:
     venv/bin/python -m tools.reset_password admin1 hr1 ...    # several accounts
 
 For each account: sets a new random initial password (printed ONCE, never stored in plain text),
-unlocks it (failed_count = 0), ends its sessions and revokes its signing keys - the same as the
+forces a password change at next login, unlocks it (failed_count = 0), ends its sessions and revokes its signing keys - the same as the
 admin "reset password" action in the web UI. Every reset is audit-logged.
 """
 import sys
-from datetime import UTC, datetime
 
 from app.audit import audit
 from app.db import SessionLocal
-from app.models import RefreshToken, User, UserPublicKey
+from app.models import User
+from app.routers.admin import set_temporary_password
 from app.seed import new_password
-from app.security import hash_password
 
 
 def main(usernames):
@@ -24,17 +23,11 @@ def main(usernames):
     missing = [n for n in usernames if not db.query(User).filter_by(username=n).first()]
     if missing:
         sys.exit(f"No such user(s): {', '.join(missing)} - nothing was changed.")
-    now = datetime.now(UTC).replace(tzinfo=None)  # naive UTC, like the rest of the app
     out = []
     for name in usernames:
         u = db.query(User).filter_by(username=name).one()
         pw = new_password()
-        u.password_hash = hash_password(pw)
-        u.failed_count, u.locked_until = 0, None
-        for t in db.query(RefreshToken).filter_by(user_id=u.id, revoked_at=None):
-            t.revoked_at = now
-        for k in db.query(UserPublicKey).filter_by(user_id=u.id, revoked_at=None):
-            k.revoked_at = now
+        set_temporary_password(db, u, pw)
         audit(db, "user.reset_password", "SUCCESS", resource_type="user", resource_id=u.id,
               details={"via": "server_console"})
         out.append((name, pw))

@@ -1,4 +1,4 @@
-"""Symmetric field encryption (AES-256-GCM), keyed blind index, and RSA signatures."""
+"""Symmetric field encryption (AES-256-GCM), keyed blind index, RSA signatures and RSA-OAEP encryption."""
 import base64
 import hashlib
 import hmac
@@ -90,3 +90,24 @@ def verify(public_pem: str, message: bytes, sig_b64: str) -> bool:
         return False
     except Exception:
         return False
+
+
+# ---- RSA-OAEP (MGF1 + SHA-256): delivers an admin-assigned temporary password to the requester ----
+# The server only ever holds the requester's PUBLIC key; the private key stays on the requester's device.
+_OAEP = padding.OAEP(mgf=padding.MGF1(algorithm=hashes.SHA256()), algorithm=hashes.SHA256(), label=None)
+
+
+def key_fingerprint(public_pem: str) -> str:
+    """SHA-256 of the DER (SubjectPublicKeyInfo) encoding; read aloud to the admin to prove key ownership."""
+    der = load_public_key(public_pem).public_bytes(serialization.Encoding.DER,
+                                                   serialization.PublicFormat.SubjectPublicKeyInfo)
+    return hashlib.sha256(der).hexdigest()
+
+
+def rsa_encrypt(public_pem: str, plaintext: str) -> bytes:
+    return load_public_key(public_pem).encrypt(plaintext.encode(), _OAEP)
+
+
+def rsa_decrypt(private_key, ciphertext: bytes) -> str:
+    """Receiving side only (the browser does the same with WebCrypto); the server never calls this."""
+    return private_key.decrypt(ciphertext, _OAEP).decode()

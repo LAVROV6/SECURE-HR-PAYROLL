@@ -70,6 +70,7 @@ class User(Base):
     failed_count = Column(Integer, default=0, nullable=False)
     locked_until = Column(DateTime)
     last_login_at = Column(DateTime)
+    must_change_password = Column(Boolean, default=False, nullable=False)  # set by admin-assigned temporary passwords
     created_at = Column(DateTime, default=utcnow)
     employee_id = Column(Integer, ForeignKey("employees.id", use_alter=True, name="fk_users_employee_id"),
                          unique=True)  # self-service link (EMPLOYEE role); use_alter breaks the users<->employees cycle
@@ -85,6 +86,23 @@ class UserPublicKey(Base):
     device_label = Column(String(100))
     created_at = Column(DateTime, default=utcnow)
     revoked_at = Column(DateTime)
+
+
+class PasswordResetRequest(Base):
+    """Forgot-password request. The temporary password is stored ONLY as RSA-OAEP ciphertext made with the
+    requester's public key (the server cannot decrypt it) and is wiped once the requester collects it."""
+    __tablename__ = "password_reset_requests"
+    id = Column(Integer, primary_key=True)
+    public_id = Column(String(64), unique=True, nullable=False)  # random; the requester's handle to poll status
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    public_key_pem = Column(Text, nullable=False)
+    key_fingerprint = Column(String(64), nullable=False)  # sha256 of the DER public key, checked out of band
+    status = Column(String(20), nullable=False, default="PENDING")  # PENDING/APPROVED/REJECTED/COLLECTED
+    encrypted_password = Column(LargeBinary)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    decided_at = Column(DateTime)
+    decided_by = Column(Integer, ForeignKey("users.id"))
+    user = relationship("User", foreign_keys=[user_id])
 
 
 class RequestNonce(Base):

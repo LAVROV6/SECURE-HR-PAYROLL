@@ -29,6 +29,17 @@ def verify_password(h: str, pw: str) -> bool:
         return False
 
 
+PASSWORD_RULE = "At least 8 characters, including an uppercase letter, a lowercase letter and a digit."
+
+
+def password_problem(pw: str) -> str | None:
+    """Shared policy for every password an admin assigns or a user chooses; None means acceptable."""
+    if len(pw) < 8 or len(pw) > 128 or not (any(c.isupper() for c in pw) and any(c.islower() for c in pw)
+                                            and any(c.isdigit() for c in pw)):
+        return PASSWORD_RULE
+    return None
+
+
 def create_token(user_id: int, role: str, typ: str, minutes: int) -> str:
     now = datetime.utcnow()
     payload = {"sub": str(user_id), "role": role, "typ": typ, "jti": uuid.uuid4().hex,

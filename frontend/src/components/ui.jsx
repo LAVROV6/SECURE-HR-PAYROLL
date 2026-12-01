@@ -110,3 +110,7 @@ export function Pager({ total, limit, offset, onChange }) {
 }
 
 export const today = () => new Date().toISOString().slice(0, 10)
+
+// Mirrors backend security.password_problem (the server is the one that enforces it).
+export const strongEnough = (pw) => pw.length >= 8 && pw.length <= 128 && /[a-z]/.test(pw) && /[A-Z]/.test(pw) && /\d/.test(pw)
+export const PW_HINT = 'At least 8 characters, including an uppercase letter, a lowercase letter and a digit.'

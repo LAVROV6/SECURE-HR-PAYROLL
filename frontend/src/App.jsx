@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ApiClient } from './lib/api.js'
-import Login from './pages/Login.jsx'
+import Login, { ChangePassword } from './pages/Login.jsx'
 import { sections as adminSections } from './pages/Admin.jsx'
 import { sections as hrSections } from './pages/HR.jsx'
 import { sections as financeSections } from './pages/Finance.jsx'
@@ -41,6 +41,7 @@ export default function App() {
   }), [])
 
   if (!user) return <Login api={api} onLoggedIn={(u) => { setActive(null); setUser(u) }} themeButton={<ThemeButton theme={theme} next={nextTheme} />} />
+  if (user.mustChangePassword) return <ChangePassword api={api} onChanged={() => setUser({ ...user, mustChangePassword: false })} />
   const d = DASHBOARDS[user.role]
   const secs = d ? d.sections(api) : {}
   const names = Object.keys(secs)
