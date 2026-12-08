@@ -78,10 +78,23 @@ export class ApiClient {
     return data
   }
 
-  // ---- login: username + password, then a per-session RSA signing key ----
+  // ---- login, factor 1: username + password -> short-lived token for the second factor (no session yet) ----
   async login(username, password) {
     await this.init()
     const d = await this.plain('/auth/login', { body: { username, password } })
+    return { mfaToken: d.mfa_token, mfaEnrolled: !!d.mfa_enrolled }
+  }
+
+  // first sign-in only: the server creates the TOTP secret for the authenticator app
+  async mfaSetup(mfaToken) {
+    return this.plain('/auth/mfa/setup', { body: { mfa_token: mfaToken } })
+  }
+
+  // ---- login, factor 2: 6-digit TOTP code (or a recovery code), then a per-session RSA signing key ----
+  async mfaVerify(mfaToken, { code, recoveryCode } = {}) {
+    const d = await this.plain('/auth/mfa/verify', {
+      body: { mfa_token: mfaToken, ...(code ? { code } : {}), ...(recoveryCode ? { recovery_code: recoveryCode } : {}) },
+    })
     this.access = d.access_token
     this.refresh = d.refresh_token
     this.userId = Number(decodeJwt(this.access).sub)
@@ -93,7 +106,8 @@ export class ApiClient {
     })
     this.keyId = reg.key_id
     this.user = { id: this.userId, role: d.role, username: d.username, permissions: d.permissions,
-      mustChangePassword: !!d.must_change_password }
+      mustChangePassword: !!d.must_change_password,
+      recoveryCodes: d.recovery_codes || null, recoveryCodesLeft: d.recovery_codes_left ?? null }
     return this.user
   }
 

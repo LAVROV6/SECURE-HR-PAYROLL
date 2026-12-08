@@ -41,7 +41,10 @@ assert db.execute(text("select department_id from payroll_records")).scalar() ==
 assert db.execute(text("select count(*) from employment_events where event_type='HIRED'")).scalar() == 1
 assert db.execute(text("select count(*) from roles where name='EMPLOYEE'")).scalar() == 1, "EMPLOYEE role missing"
 cols = [r[1] for r in db.execute(text("pragma table_info(users)"))]
-assert not [c for c in cols if c.startswith("totp")], "2FA columns not removed"
-assert db.execute(text("select count(*) from permissions where code='user:reset_mfa'")).scalar() == 0
-print("upgrade from 0001 with data: OK (rows kept, permissions granted, payments/departments/history back-filled, 2FA removed)")
+assert {"totp_secret", "totp_enabled", "totp_last_step"} <= set(cols), "2FA columns not restored (0013)"
+assert db.execute(text("select totp_enabled from users where username='keepme'")).scalar() == 0, "user must re-enrol"
+assert db.execute(text("select count(*) from role_permissions rp join permissions p on p.id=rp.permission_id "
+                       "join roles r on r.id=rp.role_id where p.code='user:reset_mfa' and r.name='ADMIN'")).scalar() == 1
+print("upgrade from 0001 with data: OK (rows kept, permissions granted, payments/departments/history back-filled, "
+      "2FA removed by 0011 and restored by 0013)")
 PY

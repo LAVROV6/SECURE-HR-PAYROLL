@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import QRCode from 'qrcode'
 import { Notice, PW_HINT, strongEnough } from '../components/ui.jsx'
 import { checkReset, clearPending, loadPending, startReset } from '../lib/passwordReset.js'
 
@@ -94,11 +95,80 @@ export function ChangePassword({ api, onChanged }) {
   )
 }
 
+// Step 2 of sign-in: the second factor. On the first sign-in it also enrols the authenticator app.
+function SecondFactor({ api, step, onLoggedIn, onCancel }) {
+  const [setup, setSetup] = useState(null)
+  const [qr, setQr] = useState(null)
+  const [code, setCode] = useState('')
+  const [useRecovery, setUseRecovery] = useState(false)
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [codes, setCodes] = useState(null)
+
+  useEffect(() => {
+    if (step.mfaEnrolled) return
+    api.mfaSetup(step.mfaToken).then((s) => {
+      setSetup(s)
+      QRCode.toDataURL(s.otpauth_uri, { margin: 1, width: 200 }).then(setQr).catch(() => {})
+    }).catch((err) => setError(err.message))
+  }, [api, step])
+
+  const submit = async (e) => {
+    e.preventDefault()
+    setBusy(true); setError(null)
+    try {
+      const value = code.trim()
+      if (!value) throw new Error(useRecovery ? 'Enter a recovery code.' : 'Enter the 6-digit code from your authenticator app.')
+      const s = await api.mfaVerify(step.mfaToken, useRecovery ? { recoveryCode: value } : { code: value })
+      if (s.recoveryCodes) setCodes({ list: s.recoveryCodes, session: s })
+      else onLoggedIn(s)
+    } catch (err) {
+      setError(err.message)
+      setCode('')
+    } finally { setBusy(false) }
+  }
+
+  if (codes) return (<>
+    <h2>Save your recovery codes</h2>
+    <p>Two-factor authentication is now on. If you lose your phone, each of these codes lets you sign in
+      <b> once</b>. They are shown only now; the server keeps only their hashes.</p>
+    <pre className="recovery-codes" data-testid="recovery-codes">{codes.list.join('\n')}</pre>
+    <button onClick={() => onLoggedIn(codes.session)}>I have saved them, continue</button>
+  </>)
+
+  return (<>
+    {!step.mfaEnrolled && (<>
+      <h2>Set up two-factor authentication</h2>
+      <p>Every account needs a second factor. Scan this QR code with an authenticator app
+        (Google Authenticator, Microsoft Authenticator, FreeOTP, …), then type the 6-digit code it shows.</p>
+      {qr && <img src={qr} alt="QR code for the authenticator app" width="200" height="200" />}
+      {setup && (<p className="muted small">Or enter this key by hand (time-based, 6 digits, 30 s):<br />
+        <code data-testid="totp-secret" style={{ userSelect: 'all', wordBreak: 'break-all' }}>{setup.secret}</code></p>)}
+    </>)}
+    {step.mfaEnrolled && (<p className="muted">{useRecovery
+      ? 'Enter one of your recovery codes. Each works only once.'
+      : 'Enter the 6-digit code from your authenticator app.'}</p>)}
+    <Notice error={error} />
+    <form onSubmit={submit}>
+      <label className="field"><span>{useRecovery ? 'Recovery code' : 'Authentication code'}</span>
+        <input autoFocus autoComplete="one-time-code" inputMode={useRecovery ? 'text' : 'numeric'}
+          maxLength={useRecovery ? 32 : 6} value={code} onChange={(e) => setCode(e.target.value)} /></label>
+      <button disabled={busy || (!step.mfaEnrolled && !setup)}>{busy ? 'Checking…' : 'Verify'}</button>
+    </form>
+    <div className="row">
+      {step.mfaEnrolled && (<button type="button" className="link" onClick={() => { setUseRecovery(!useRecovery); setCode(''); setError(null) }}>
+        {useRecovery ? 'Use the authenticator app instead' : 'Lost your phone? Use a recovery code'}</button>)}
+      <button type="button" className="link" onClick={onCancel}>Cancel</button>
+    </div>
+  </>)
+}
+
 export default function Login({ api, onLoggedIn, themeButton }) {
   const [form, setForm] = useState({ username: '', password: '' })
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
   const [forgot, setForgot] = useState(false)
+  const [step, setStep] = useState(null) // set once the password is accepted: second factor next
 
   const submit = async (e) => {
     e?.preventDefault()
@@ -106,12 +176,13 @@ export default function Login({ api, onLoggedIn, themeButton }) {
     setError(null)
     try {
       if (!form.username.trim() || !form.password) throw new Error('Enter your username and password.')
-      const s = await api.login(form.username, form.password)
-      onLoggedIn(s)
+      setStep(await api.login(form.username, form.password))
     } catch (err) {
       setError(err.message)
+    } finally {
       setForm((f) => ({ ...f, password: '' }))
-    } finally { setBusy(false) }
+      setBusy(false)
+    }
   }
 
   return (
@@ -119,8 +190,9 @@ export default function Login({ api, onLoggedIn, themeButton }) {
       <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
         <h1>University HR &amp; Payroll</h1>{themeButton}
       </div>
-      {forgot ? <ForgotPassword api={api} onDone={(u) => { setForgot(false); if (u) setForm({ username: u, password: '' }) }} /> : (<>
-        <p className="muted">Sign in with your username and password.
+      {step ? <SecondFactor api={api} step={step} onLoggedIn={onLoggedIn} onCancel={() => setStep(null)} />
+        : forgot ? <ForgotPassword api={api} onDone={(u) => { setForgot(false); if (u) setForm({ username: u, password: '' }) }} /> : (<>
+        <p className="muted">Sign in with your username and password, then a code from your authenticator app.
           Note: reloading the page signs you out (session keys are kept in memory only).</p>
         <Notice error={error} />
         <form onSubmit={submit}>

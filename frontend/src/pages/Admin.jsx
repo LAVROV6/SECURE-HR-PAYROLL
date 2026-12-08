@@ -105,6 +105,12 @@ function Users({ api }) {
       setPwFor(null); setNewPw('')
     }
   }
+  const [mfaFor, setMfaFor] = useState(null) // two clicks: arm, then confirm
+  const resetMfa = async (u) => {
+    if (mfaFor !== u.id) return setMfaFor(u.id)
+    setMfaFor(null)
+    if (await act(() => api.post(`/users/${u.id}/reset-mfa`, {}), `Two-factor authentication removed for ${u.username}; their sessions were ended and they set it up again at next sign-in.`)) users.reload()
+  }
   const changeRole = async (u, role) => {
     if (await act(() => api.patch(`/users/${u.id}`, { role }), `${u.username} is now ${role}`)) users.reload()
   }
@@ -145,6 +151,7 @@ function Users({ api }) {
               {roleNames.filter((r) => r !== 'EMPLOYEE' || u.role === 'EMPLOYEE').map((r) => <option key={r}>{r}</option>)}</select>) : u.role) },
           { label: 'Last login', render: (u) => (u.last_login_at || '').replace('T', ' ').slice(0, 16) },
           { label: 'Active', render: (u) => (u.is_active ? 'yes' : 'no') + (u.must_change_password ? ' (temporary password)' : '') },
+          { label: '2FA', render: (u) => (u.mfa_enabled ? 'on' : 'not set up') },
           { label: 'Actions', render: (u) => (
             <>
               {api.can('user:update') && u.id !== api.userId && (
@@ -152,6 +159,9 @@ function Users({ api }) {
                   {u.is_active ? 'Deactivate' : 'Activate'}</button>)}
               {api.can('user:update') && u.id !== api.userId && (
                 <button className="small" onClick={() => setPwFor(u)}>Reset password</button>)}
+              {api.can('user:reset_mfa') && u.id !== api.userId && u.mfa_enabled && (
+                <button className="small" disabled={msg.busy} onClick={() => resetMfa(u)}>
+                  {mfaFor === u.id ? 'Click again to reset 2FA' : 'Reset 2FA'}</button>)}
               {u.id === api.userId && <span className="muted small">(you)</span>}
             </>) },
         ]} />

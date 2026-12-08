@@ -9,7 +9,7 @@ from ..audit import audit
 from ..crypto import rsa_encrypt
 from ..db import get_db
 from ..deps import require_permission, user_permissions
-from ..models import (AuditLog, Department, Employee, PasswordResetRequest, Permission, RefreshToken, Role,
+from ..models import (AuditLog, MfaRecoveryCode, Department, Employee, PasswordResetRequest, Permission, RefreshToken, Role,
                       User, UserPublicKey)
 from ..security import hash_password, password_problem
 
@@ -75,6 +75,7 @@ class DeptPatch(BaseModel):
 def _user_out(u):
     return {"id": u.id, "username": u.username, "role": u.role.name, "is_active": u.is_active,
             "employee_id": u.employee_id, "must_change_password": u.must_change_password,
+            "mfa_enabled": bool(u.totp_enabled),
             "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None}
 
 
@@ -165,6 +166,35 @@ def reset_password(user_id: int, body: PasswordIn, request: Request,
     _check_password_strength(body.password)
     set_temporary_password(db, u, body.password)
     audit(db, "user.reset_password", "SUCCESS", user=actor, request=request, resource_type="user",
+          resource_id=u.id, signed=True)
+    db.commit()
+    return {"ok": True}
+
+
+def clear_mfa(db, u: User):
+    """Removes the user's second factor so they enrol again at next sign-in, and ends their sessions/keys.
+    Caller audits and commits."""
+    u.totp_secret, u.totp_enabled, u.totp_last_step = None, False, 0
+    db.query(MfaRecoveryCode).filter_by(user_id=u.id).delete()
+    now = datetime.utcnow()
+    for t in db.query(RefreshToken).filter_by(user_id=u.id, revoked_at=None):
+        t.revoked_at = now
+    for k in db.query(UserPublicKey).filter_by(user_id=u.id, revoked_at=None):
+        k.revoked_at = now
+
+
+@router.post("/users/{user_id}/reset-mfa")
+def reset_mfa(user_id: int, request: Request, actor=Depends(require_permission("user:reset_mfa")),
+              db: Session = Depends(get_db)):
+    """For a user who lost their authenticator and recovery codes. Not allowed on one's own account
+    (another administrator, or tools/reset_mfa.py on the server console, must do it)."""
+    u = db.get(User, user_id)
+    if u is None:
+        raise HTTPException(404, "Not found")
+    if u.id == actor.id:
+        raise HTTPException(400, "You cannot reset your own two-factor authentication")
+    clear_mfa(db, u)
+    audit(db, "user.reset_mfa", "SUCCESS", user=actor, request=request, resource_type="user",
           resource_id=u.id, signed=True)
     db.commit()
     return {"ok": True}

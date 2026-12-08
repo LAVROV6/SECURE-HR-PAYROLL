@@ -21,6 +21,9 @@ export HR_SKIP_DOTENV=1
 export FIELD_MASTER_KEY=$($PY -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())")
 export JWT_SECRET=$($PY -c "import secrets;print(secrets.token_urlsafe(48))")
 export SERVER_PRIVATE_KEY_PATH=$TMP/server.pem
+# Every sign-in of the scripted users comes from 127.0.0.1 within a few minutes; the login rate limit itself is
+# covered by backend/tests/test_features.py (login rate limit -> 429), so this throwaway stack allows more than the default 10/min.
+export LOGIN_RATE_LIMIT_PER_MIN=40
 export TEST_PASSWORD=$($PY -c "import secrets;print('T-'+secrets.token_urlsafe(12)+'-9a')")
 
 fresh_backend() {  # $1 = db name

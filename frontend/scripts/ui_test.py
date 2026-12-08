@@ -4,8 +4,13 @@ Needs: a FRESH database containing admin1, hr1, fin1, fin2 with password $PW
 (backend/tools/create_test_users.py), the backend running, and the frontend at $BASE.
 Usage:  BASE=http://127.0.0.1:5173 PW='...' SHOTS=../docs/screenshots ../backend/venv/bin/python scripts/ui_test.py
 """
+import base64
+import hashlib
+import hmac
 import os
 import re
+import struct
+import time
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -22,11 +27,50 @@ def ok(msg):
     print(f"PASS {passed}. {msg}", flush=True)
 
 
-def login(page, user, password=PW):
+TOTP = {}  # username -> [base32 secret, last step used] (the server accepts each code only once)
+RECOVERY = {}  # username -> recovery codes shown at enrolment
+
+
+def totp_code(user):
+    """RFC 6238 code for the next unused 30-second step (the server allows +/- 1 step of drift)."""
+    secret, last = TOTP[user]
+    now = int(time.time()) // 30
+    step = max(now, last + 1)
+    if step > now + 1:  # both usable steps already spent: wait for the next period
+        time.sleep(30 - time.time() % 30 + 0.5)
+        now = int(time.time()) // 30
+        step = max(now, last + 1)
+    TOTP[user][1] = step
+    key = base64.b32decode(secret)
+    d = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+    o = d[-1] & 0x0F
+    return str((struct.unpack(">I", d[o:o + 4])[0] & 0x7FFFFFFF) % 1_000_000).zfill(6)
+
+
+def password_step(page, user, password=PW):
     page.goto(BASE)
     page.get_by_label("Username").fill(user)
     page.get_by_label("Password").fill(password)
     page.get_by_role("button", name="Sign in").click()
+    nxt = page.get_by_label(re.compile("Authentication code|Recovery code"))
+    nxt.or_(page.get_by_role("alert")).first.wait_for()
+    if not nxt.count():
+        raise AssertionError(f"password step for {user} failed: {page.get_by_role('alert').inner_text()}")
+
+
+def login(page, user, password=PW):
+    """Password, then the second factor; enrols the authenticator on the account's first sign-in."""
+    password_step(page, user, password)
+    if page.get_by_test_id("totp-secret").count() or page.get_by_text("Set up two-factor authentication").count():
+        TOTP[user] = [page.get_by_test_id("totp-secret").inner_text().strip(), 0]
+    page.get_by_label("Authentication code").fill(totp_code(user))
+    page.get_by_role("button", name="Verify").click()
+    codes = page.get_by_test_id("recovery-codes")
+    out = page.get_by_role("button", name="Sign out").or_(codes)
+    out.first.wait_for()
+    if codes.count():
+        RECOVERY[user] = codes.inner_text().split()
+        page.get_by_role("button", name=re.compile("I have saved them")).click()
     page.get_by_role("button", name="Sign out").wait_for()
 
 
@@ -51,7 +95,7 @@ def notice(page, text):
 
 
 with sync_playwright() as p:
-    b = p.chromium.launch()
+    b = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None)  # default: Playwright's Chromium
     page = b.new_page(viewport={"width": 1366, "height": 900})
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -68,10 +112,44 @@ with sync_playwright() as p:
     expect(page.get_by_role("alert")).to_contain_text("Invalid credentials")
     ok("login form: empty fields and wrong password give clear, generic errors")
 
+    # ---------------- two-factor authentication ----------------
+    password_step(page, "admin1")
+    expect(page.get_by_text("Set up two-factor authentication")).to_be_visible()
+    expect(page.get_by_alt_text("QR code for the authenticator app")).to_be_visible()
+    TOTP["admin1"] = [page.get_by_test_id("totp-secret").inner_text().strip(), 0]
+    page.screenshot(path=f"{SHOTS}/0_2fa_enrolment.png", full_page=True)
+    page.get_by_label("Authentication code").fill("000000" if totp_code("admin1") != "000000" else "111111")
+    TOTP["admin1"][1] = 0  # that code was never accepted
+    page.get_by_role("button", name="Verify").click()
+    expect(page.get_by_role("alert")).to_contain_text("Invalid code")
+    page.get_by_label("Authentication code").fill(totp_code("admin1"))
+    page.get_by_role("button", name="Verify").click()
+    expect(page.get_by_test_id("recovery-codes")).to_be_visible()
+    RECOVERY["admin1"] = page.get_by_test_id("recovery-codes").inner_text().split()
+    assert len(RECOVERY["admin1"]) == 8
+    page.get_by_role("button", name=re.compile("I have saved them")).click()
+    expect(page.locator(".brand small")).to_have_text("Administration")
+    logout(page)
+    ok("2FA: password alone is not enough; first sign-in enrols the authenticator (QR + key), "
+       "a wrong code is refused, 8 recovery codes are shown once")
+    password_step(page, "admin1")
+    page.get_by_role("button", name=re.compile("Use a recovery code")).click()
+    page.get_by_label("Recovery code").fill(RECOVERY["admin1"][0])
+    page.get_by_role("button", name="Verify").click()
+    page.get_by_role("button", name="Sign out").wait_for()
+    logout(page)
+    password_step(page, "admin1")
+    page.get_by_role("button", name=re.compile("Use a recovery code")).click()
+    page.get_by_label("Recovery code").fill(RECOVERY["admin1"][0])
+    page.get_by_role("button", name="Verify").click()
+    expect(page.get_by_role("alert")).to_contain_text("Invalid code")
+    page.screenshot(path=f"{SHOTS}/0_2fa_code.png", full_page=True)
+    ok("2FA: a recovery code signs in once and is refused the second time")
+
     # ---------------- admin ----------------
     login(page, "admin1")
     expect(page.locator(".brand small")).to_have_text("Administration")
-    ok("admin: password login opens the admin dashboard")
+    ok("admin: password + authenticator code opens the admin dashboard")
     tab(page, "Departments")
     for code, name in [("CS", "Computer Science"), ("MATH", "Mathematics")]:
         page.get_by_label("Code").fill(code)
@@ -95,7 +173,7 @@ with sync_playwright() as p:
     page.get_by_label("Username").fill("hr2")
     page.get_by_label("Initial password").fill("short")
     page.get_by_role("button", name="Create").click()
-    expect(page.get_by_role("alert")).to_contain_text("12 characters")
+    expect(page.get_by_role("alert")).to_contain_text("At least 8 characters")
     page.get_by_label("Initial password").fill("Second-HR-Pass-2026")
     page.get_by_role("button", name="Create").click()
     notice(page, "User hr2 created")

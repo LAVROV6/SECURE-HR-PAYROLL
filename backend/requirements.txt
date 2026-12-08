@@ -7,3 +7,5 @@ argon2-cffi
 pyjwt
 cryptography
 pydantic>=2
+openpyxl
+fpdf2

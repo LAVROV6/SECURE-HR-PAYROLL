@@ -133,3 +133,8 @@ legend { color:var(--muted); font-size:.82rem; padding:0 .3rem; }
 .meter > span { display:block; height:100%; background:var(--ok); }
 .meter.warn > span { background:var(--warn); } .meter.over > span { background:var(--err); }
 .meter > i { position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--ink); opacity:.5; }
+
+.recovery-codes { font-family: ui-monospace, monospace; font-size: 1.05rem; line-height: 1.6; padding: .75rem 1rem;
+  border: 1px dashed currentColor; border-radius: 6px; user-select: all; columns: 2; }
+.login img { display: block; margin: .5rem 0; background: #fff; padding: 6px; border-radius: 6px; }
+.login h2 { font-size: 1.1rem; margin: .75rem 0 .25rem; }

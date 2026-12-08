@@ -166,6 +166,7 @@ def test_reset_request_rejects_weak_or_bogus_keys(env):
 def test_admin_direct_reset_also_forces_change(users):
     uid = [u for u in users.admin.get("/users").json() if u["username"] == "hr1"][0]["id"]
     assert users.admin.post(f"/users/{uid}/reset-password", {"password": TEMP}).status_code == 200
-    r = users.http.post(f"{API}/auth/login", json={"username": "hr1", "password": TEMP})
+    users.clock.advance()
+    r = SignedClient(users.http, clock=users.clock).full_login("hr1", TEMP)
     assert r.json()["must_change_password"] is True
 

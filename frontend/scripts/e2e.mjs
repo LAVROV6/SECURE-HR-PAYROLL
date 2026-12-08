@@ -1,6 +1,7 @@
 // End-to-end check of the BROWSER signing code (src/lib) against a running backend.
 // Usage: BASE=http://127.0.0.1:8000 PW=... node scripts/e2e.mjs
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
 import { ApiClient, ApiError } from '../src/lib/api.js'
 import { signRequest, verifyResponse } from '../src/lib/signing.js'
 
@@ -9,9 +10,28 @@ const PW = process.env.PW
 let step = 0
 const ok = (msg) => console.log(`PASS ${++step}. ${msg}`)
 
+// RFC 6238 TOTP (SHA-1, 6 digits, 30 s), as an authenticator app computes it
+const TOTP = {}
+function base32(s) {
+  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = ''
+  for (const c of s.replace(/=+$/, '')) bits += A.indexOf(c).toString(2).padStart(5, '0')
+  return Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)))
+}
+function totp(username) {
+  const t = TOTP[username]; const now = Math.floor(Date.now() / 30000)
+  const step = Math.max(now, t.last + 1); t.last = step
+  const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(step))
+  const d = createHmac('sha1', base32(t.secret)).update(msg).digest(); const o = d[d.length - 1] & 15
+  return String((d.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, '0')
+}
+
 async function loggedIn(username) {
   const api = new ApiClient(BASE)
-  const u = await api.login(username, PW)
+  const f1 = await api.login(username, PW)
+  assert.ok(f1.mfaToken && !api.access, 'password alone gives no session')
+  if (!f1.mfaEnrolled) TOTP[username] = { secret: (await api.mfaSetup(f1.mfaToken)).secret, last: 0 }
+  await rejects(api.mfaVerify(f1.mfaToken, { code: '12345x' }), 401)
+  const u = await api.mfaVerify(f1.mfaToken, { code: totp(username) })
   assert.equal(u.username, username)
   assert.ok(api.keyId, 'RSA signing key registered')
   return api
@@ -22,7 +42,7 @@ const rejects = async (p, status) => {
 }
 
 const admin = await loggedIn('admin1')
-ok('admin: password login, key registered, tokens issued')
+ok('admin: password + TOTP second factor (wrong code refused), key registered, tokens issued')
 const hr = await loggedIn('hr1')
 const fin = await loggedIn('fin1')
 const fin2 = await loggedIn('fin2')
