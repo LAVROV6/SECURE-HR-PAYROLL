@@ -9,10 +9,13 @@ Every mechanism below is implemented in the code shown and covered by an automat
 | Password hashing | Argon2id (`argon2-cffi` defaults), `app/security.py`. Unknown users are checked against a dummy hash so timing is the same | `test_wrong_password_fails_and_is_audited`, `test_unknown_user_same_error`, `test_admin_creates_user_with_password_policy` (hash starts with `$argon2id$`) |
 | Password policy | ≥ 8 characters with an uppercase letter, a lowercase letter and a digit (every assigned or chosen password, `security.password_problem`) | `test_password_policy`, `test_admin_creates_user_with_password_policy` |
 | Forgot password / temporary passwords | user requests a reset, admin assigns a temporary password that is delivered with RSA-OAEP (SHA-256, 2048-bit) to the requester's browser key and stored only as Argon2id; must be changed at first login. See [PASSWORD_RESET.md](PASSWORD_RESET.md) | `tests/test_password_reset.py` |
-| Login | username + password only (two-factor authentication was removed on 27 Nov 2026; migration 0011). A correct password issues the access/refresh tokens and resets the failure counter | `test_password_login_issues_tokens_and_is_audited`, `test_successful_login_resets_failed_count`, `test_mfa_endpoints_removed` |
+| Login, factor 1 (something you know) | username + password. A correct password issues **no session**: only a 5-minute `mfa_token` (JWT `typ=mfa`) that is accepted by the two second-factor endpoints and nowhere else | `test_password_alone_issues_no_session`, `test_access_token_cannot_be_used_as_mfa_token`, `test_invalid_or_wrong_type_token` |
+| Login, factor 2 (something you have) | **TOTP, RFC 6238** (`app/mfa.py`): HMAC-SHA1, 6 digits, 30-second steps, ±1 step for clock drift, computed by an authenticator app on the user's phone. Mandatory for every account. Enrolment at first sign-in (QR code / Base32 key); the 160-bit secret is stored as AES-256-GCM ciphertext. **Replay protection**: `users.totp_last_step` records the last accepted step, so each code works once. Wrong codes count towards the same lock-out as wrong passwords. Only after factor 2 are the access/refresh tokens issued and the failure counter reset | `test_rfc6238_reference_vector`, `test_enrolment_then_login_with_code`, `test_code_cannot_be_replayed`, `test_old_code_outside_window_rejected`, `test_password_then_wrong_codes_lock_the_account`, `test_wrong_code_rejected_and_audited`, `test_full_login_issues_tokens_and_is_audited`, `test_successful_login_resets_failed_count`, `test_setup_is_idempotent_until_enrolment_completes` |
+| Recovery codes | 8 random single-use codes (40 bits each) shown once at enrolment, stored only as HMAC-SHA256 with a key derived from the master key | `test_recovery_code_is_single_use`, `test_recovery_code_not_accepted_before_enrolment` |
+| 2FA reset | Admin action *Reset 2FA* (`user:reset_mfa`, signed, audited; not on one's own account) or `tools/reset_mfa.py` on the server console. Removes the secret and recovery codes and ends the user's sessions and signing keys | `test_admin_resets_mfa`, `test_reset_mfa_rbac_and_self_guard` |
 | JWT | HS256, `typ` claim checked, `exp` enforced. Access 15 min, refresh 7 days | `test_expired_access_token_rejected`, `test_forged_token_rejected`, `test_alg_none_token_rejected` |
 | Refresh tokens | random, stored as SHA-256, rotated on every use. Reuse of an old token revokes all sessions (theft detection) | `test_refresh_rotation_and_reuse_detection` |
-| Brute force | 10 login attempts/min per IP (HTTP 429); account locked 15 min after 5 failed passwords | `test_login_rate_limit`, `test_lockout_after_repeated_failures` |
+| Brute force | 10 login attempts/min per IP (HTTP 429), 20 code checks/min per IP; account locked 15 min after 5 failures (wrong passwords and wrong codes together) | `test_login_rate_limit`, `test_lockout_after_repeated_failures` |
 | Session end | logout revokes refresh tokens and the signing key; deactivation / password reset end all sessions | `test_deactivated_user_loses_access`, `test_admin_password_reset_ends_sessions` |
 
 ## 2. Authorization (RBAC)
@@ -37,7 +40,7 @@ Default permission matrix (`app/permissions.py`):
 
 | Permission | Admin | HR | Finance |
 |---|:-:|:-:|:-:|
-| user:create/read/update, role:read/update, audit_log:read | ✔ | | |
+| user:create/read/update, user:reset_mfa, role:read/update, audit_log:read | ✔ | | |
 | department:create/update | ✔ | | |
 | department:read | ✔ | ✔ | ✔ |
 | employee:create/update, employee:read_pii, contract:create/update | | ✔ | |
@@ -57,7 +60,8 @@ Default permission matrix (`app/permissions.py`):
 * GCM tag is verified on every decryption; a modified byte raises `InvalidTag`.
 * Encrypted columns: `employees.national_id, date_of_birth, phone, address, bank_account`;
   `employee_salary_rates.amount`; `pay_items.amount, hours, hourly_rate`; `payment_runs.total_net`;
-  `payroll_records.basic, allowances, bonuses, overtime, additions, gross, deductions, net`.
+  `payroll_records.basic, allowances, bonuses, overtime, additions, gross, deductions, net`;
+  `users.totp_secret` (the second-factor secret).
 * Duplicate national IDs are detected without decrypting, using a keyed blind index (HMAC-SHA256).
 
 Tests: `test_sensitive_columns_are_ciphertext_in_database`, `test_payroll_record_amounts_are_encrypted`,

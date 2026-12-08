@@ -34,11 +34,38 @@ class SignedClient:
         r = self.http.post(f"{self.prefix}/auth/login", json={"username": username, "password": password})
         return r
 
+    # The TOTP secret of each account, kept per HTTP client so a test can sign in again later, plus the last
+    # step each account used (the server refuses a code twice, so a quick second sign-in uses the next step).
+    def _mfa_state(self):
+        if not hasattr(self.http, "_totp"):
+            self.http._totp = {}
+        return self.http._totp
+
+    def totp_code(self, username):
+        from app import mfa
+        secret, last = self._mfa_state()[username]
+        now = int(self.clock()) // mfa.PERIOD
+        step = max(now, last + 1)
+        if step > now + mfa.DRIFT:
+            raise RuntimeError("no unused TOTP step left in the drift window; advance the clock")
+        self._mfa_state()[username] = (secret, step)
+        return mfa.hotp(secret, step)
+
     def full_login(self, username, password):
-        """Password login, then registers this client's RSA signing key."""
+        """Password + TOTP second factor (enrolling on first use), then registers this client's RSA signing key.
+        Returns the final (token-issuing) response."""
         r = self.login(username, password)
         assert r.status_code == 200, r.text
+        token = r.json()["mfa_token"]
+        if not r.json()["mfa_enrolled"]:
+            s = self.http.post(f"{self.prefix}/auth/mfa/setup", json={"mfa_token": token})
+            assert s.status_code == 200, s.text
+            self._mfa_state()[username] = (s.json()["secret"], 0)
+        r = self.http.post(f"{self.prefix}/auth/mfa/verify",
+                           json={"mfa_token": token, "code": self.totp_code(username)})
+        assert r.status_code == 200, r.text
         d = r.json()
+        self.recovery_codes = d.get("recovery_codes") or getattr(self, "recovery_codes", None)
         self.access, self.refresh = d["access_token"], d["refresh_token"]
         self.register_key()
         return r

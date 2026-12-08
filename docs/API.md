@@ -18,7 +18,9 @@ Error codes: `401` not signed in / bad or replayed signature, `403` missing perm
 |---|---|---|
 | GET | `/health` | `{"status":"ok","database":"ok"}` or 503 |
 | GET | `/auth/server-key` | server RSA public key (PEM) |
-| POST | `/auth/login` | `{username, password}` → `{access_token, refresh_token, token_type, role, username, permissions}` |
+| POST | `/auth/login` | factor 1: `{username, password}` → `{mfa_required: true, mfa_enrolled, mfa_token}` (no session yet) |
+| POST | `/auth/mfa/setup` | first sign-in only: `{mfa_token}` → `{secret (Base32), otpauth_uri, issuer, digits, period}`; 409 when already enrolled |
+| POST | `/auth/mfa/verify` | factor 2: `{mfa_token, code}` or `{mfa_token, recovery_code}` → `{access_token, refresh_token, token_type, role, username, permissions, must_change_password}` (+ `recovery_codes` once at enrolment, `recovery_codes_left` after using one) |
 | POST | `/auth/refresh` | `{refresh_token}` → new token pair (rotation) |
 | POST | `/auth/keys` | (Bearer access) `{public_key_pem, device_label}` → `{key_id}` |
 | POST | `/auth/keys/{key_id}/revoke` | (Bearer access) revoke own signing key |
@@ -36,6 +38,7 @@ Error codes: `401` not signed in / bad or replayed signature, `403` missing perm
 | GET | `/users` | `user:read` | |
 | PATCH | `/users/{user_id}` | `user:update` | `{role?, is_active?}`. Not on yourself |
 | POST | `/users/{user_id}/reset-password` | `user:update` | `{password}`. Temporary: unlocks the account, ends sessions, forces a change at next login |
+| POST | `/users/{user_id}/reset-mfa` | `user:reset_mfa` | removes the user's 2FA secret and recovery codes, ends sessions; they enrol again at next sign-in. Not on yourself |
 | GET | `/password-reset-requests?status=PENDING` | `user:read` | forgot-password requests with key fingerprints |
 | POST | `/password-reset-requests/{id}/approve` | `user:update` | `{password, fingerprint_verified: true}` |
 | POST | `/password-reset-requests/{id}/reject` | `user:update` | |

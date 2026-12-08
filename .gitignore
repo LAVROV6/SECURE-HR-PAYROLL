@@ -22,3 +22,7 @@ claude.md
 CLAUDE.md
 .claude/
 .vscode/
+
+# submission archive and the report (kept out of the public repo; make_submission.sh reads report/*.docx)
+*.rar
+report/*.docx

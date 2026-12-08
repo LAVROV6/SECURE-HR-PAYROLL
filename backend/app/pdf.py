@@ -1,12 +1,12 @@
 """PDF generation (payslips and reports) with fpdf2. Uses a Unicode TTF font (DejaVu) so names such as
 'Şahin Güneş' render correctly; falls back to the built-in Helvetica (Latin-1 only) if the font is missing."""
 import os
-from datetime import datetime
 from decimal import Decimal
 
 from fpdf import FPDF
 
 from .config import settings
+from .clock import utcnow
 
 
 def money(v) -> str:
@@ -53,7 +53,7 @@ class Doc(FPDF):
         self.set_y(-13)
         self.set_font(self.font_name, "", 7)
         self.set_text_color(120, 120, 120)
-        self.cell(0, 5, self.txt(f"Generated {datetime.utcnow():%Y-%m-%d %H:%M} UTC · Confidential · page {self.page_no()}/{{nb}}"),
+        self.cell(0, 5, self.txt(f"Generated {utcnow():%Y-%m-%d %H:%M} UTC · Confidential · page {self.page_no()}/{{nb}}"),
                   align="C")
 
     def kv(self, rows, col=45):

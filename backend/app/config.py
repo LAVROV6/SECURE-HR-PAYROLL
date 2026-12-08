@@ -40,6 +40,8 @@ class Settings:
         self.login_rate_limit = int(os.environ.get("LOGIN_RATE_LIMIT_PER_MIN", "10"))
         self.max_failures = int(os.environ.get("MAX_FAILED_LOGINS", "5"))
         self.lock_minutes = int(os.environ.get("LOCKOUT_MINUTES", "15"))
+        self.mfa_issuer = os.environ.get("MFA_ISSUER", "University HR Payroll")
+        self.mfa_token_minutes = int(os.environ.get("MFA_TOKEN_MINUTES", "5"))
         self.university_name = os.environ.get("UNIVERSITY_NAME", "University HR & Payroll")
         self.currency = os.environ.get("CURRENCY", "TRY")
         self.pdf_font_dir = os.environ.get("PDF_FONT_DIR", "/usr/share/fonts/truetype/dejavu")

@@ -31,9 +31,26 @@ or missing · **Medium** important gap · **Low** minor.
 | 19 | Low | CORS did not allow DELETE; missing `X-Frame-Options`, `Referrer-Policy`, HSTS | Added |
 | 20 | Low | Stray compiled file `backend/app/__init__.pyc`; `.gitignore` did not cover `.env.*`, certs, backups | Removed / extended |
 | 21 | Low | `backend/README.md` referenced by the old README did not exist | Replaced by `docs/BACKEND_SETUP.md` |
-| 22 | Low | `datetime.utcnow()` is deprecated in Python 3.12+ (works, prints warnings) | Not changed (no functional impact) |
+| 22 | Low | `datetime.utcnow()` is deprecated in Python 3.12+ (works, prints warnings) | Fixed 8 Dec (see #32) |
 
-> **Later change (27 Nov 2026):** TOTP two-factor authentication and recovery codes were removed at the
+### Second review (8 Dec 2026), against the course specification
+
+| # | Sev. | Finding | Status |
+|---|---|---|---|
+| 23 | Critical | The specification requires **two-factor** user access control; 2FA had been removed (migration 0011) | Restored as TOTP (RFC 6238) with recovery codes and admin reset: migration 0013, `app/mfa.py`, 14 new backend tests, UI and e2e tests sign in with codes |
+| 24 | High | `openpyxl` and `fpdf2` were imported (`app/exports.py`, `app/pdf.py`) but missing from `requirements.txt`: on a fresh install the backend did not start | Added to `requirements.txt` |
+| 25 | Medium | First 2FA enrolment could show a different secret than the stored one when the setup request ran twice (React StrictMode in development) | Setup is idempotent until enrolment completes (`test_setup_is_idempotent_until_enrolment_completes`); the page calls it once |
+| 26 | Low | `ui_test.py` expected a "12 characters" password message; the policy is 8 characters, so the UI test could not pass | Expectation corrected |
+| 27 | Low | The backend tests had never been run against MySQL, and the UI test never with the least-privilege `hr_app` account | Both run: 176/176 and 26/26 + 12/12 on MySQL 8 (`docs/TESTING_REPORT.md`); `mfa_recovery_codes` grant added to `deploy/mysql_02_grants.sql` |
+| 28 | Medium | Every `<select>` in a form (`Field` component) had an accessible name made of the label **plus all its options** ("RoleADMINHR_OFFICER…"), because the control sat inside its `<label>`. Screen readers announced every option as the field name; the UI test's exact match failed whenever the options had loaded first (intermittent failure of check 25) | `Field` names the control with `aria-labelledby` (label text only); 4/4 UI runs pass |
+| 29 | Medium | Client refresh race: parallel requests that all got 401 (e.g. when the 15-minute access token expires while a page loads several lists) each sent the same single-use refresh token; the server treats the second use as theft and ends every session, so the user was signed out | One shared refresh in `api.js`; e2e check 11 (fails on the old client) |
+| 30 | Low | Signing out revoked the signing key while the page's own requests were still running: they failed with 401, were logged as `signature.invalid`, and triggered useless refresh calls | `logout()` waits (max 5 s) for running requests; 401s while signing out are ignored; e2e check 12 |
+| 31 | Low | Users page showed an empty *Role* list with no message if the roles could not be loaded | Error notice with *Retry*; the list is disabled until it has options |
+| 32 | Low | Deprecation warnings: `datetime.utcnow()` (36 uses) and Starlette's test client with `httpx` | `app/clock.py` returns the same naive UTC value without the warning; `httpx2` in `requirements-dev.txt`; suites run with `-W error::DeprecationWarning` |
+
+> **Later changes:** TOTP two-factor authentication was removed on 27 Nov 2026 (migration 0011) and
+> **restored on 8 Dec 2026** (migration 0013) because the course specification requires two-factor access
+> control; see SECURITY.md §1. Original note: TOTP two-factor authentication and recovery codes were removed at the
 > owner's request (migration 0011). Mentions of them below describe the state at audit time.
 
 ## What was already good (verified, kept)

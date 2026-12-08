@@ -105,6 +105,12 @@ function Users({ api }) {
       setPwFor(null); setNewPw('')
     }
   }
+  const [mfaFor, setMfaFor] = useState(null) // two clicks: arm, then confirm
+  const resetMfa = async (u) => {
+    if (mfaFor !== u.id) return setMfaFor(u.id)
+    setMfaFor(null)
+    if (await act(() => api.post(`/users/${u.id}/reset-mfa`, {}), `Two-factor authentication removed for ${u.username}; their sessions were ended and they set it up again at next sign-in.`)) users.reload()
+  }
   const changeRole = async (u, role) => {
     if (await act(() => api.patch(`/users/${u.id}`, { role }), `${u.username} is now ${role}`)) users.reload()
   }
@@ -112,11 +118,14 @@ function Users({ api }) {
     <>
       {api.can('user:create') && (
         <Card title="Create user">
+          {roles.error && (<div className="row">
+            <Notice error={`Could not load the role list: ${roles.error}`} />
+            <button type="button" className="small" onClick={roles.reload}>Retry</button></div>)}
           <form className="row wrap" onSubmit={create} noValidate>
             <Field label="Username"><input required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></Field>
             <Field label="Initial password"><input type="password" autoComplete="new-password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
             <Field label="Role">
-              <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+              <select value={form.role} disabled={!roleNames.length} onChange={(e) => setForm({ ...form, role: e.target.value })}>
                 {roleNames.map((r) => <option key={r}>{r}</option>)}
               </select></Field>
             {form.role === 'EMPLOYEE' && <Field label="Employee number *"><input value={form.employee_number} onChange={(e) => setForm({ ...form, employee_number: e.target.value })} /></Field>}
@@ -145,6 +154,7 @@ function Users({ api }) {
               {roleNames.filter((r) => r !== 'EMPLOYEE' || u.role === 'EMPLOYEE').map((r) => <option key={r}>{r}</option>)}</select>) : u.role) },
           { label: 'Last login', render: (u) => (u.last_login_at || '').replace('T', ' ').slice(0, 16) },
           { label: 'Active', render: (u) => (u.is_active ? 'yes' : 'no') + (u.must_change_password ? ' (temporary password)' : '') },
+          { label: '2FA', render: (u) => (u.mfa_enabled ? 'on' : 'not set up') },
           { label: 'Actions', render: (u) => (
             <>
               {api.can('user:update') && u.id !== api.userId && (
@@ -152,6 +162,9 @@ function Users({ api }) {
                   {u.is_active ? 'Deactivate' : 'Activate'}</button>)}
               {api.can('user:update') && u.id !== api.userId && (
                 <button className="small" onClick={() => setPwFor(u)}>Reset password</button>)}
+              {api.can('user:reset_mfa') && u.id !== api.userId && u.mfa_enabled && (
+                <button className="small" disabled={msg.busy} onClick={() => resetMfa(u)}>
+                  {mfaFor === u.id ? 'Click again to reset 2FA' : 'Reset 2FA'}</button>)}
               {u.id === api.userId && <span className="muted small">(you)</span>}
             </>) },
         ]} />

@@ -5,6 +5,7 @@ from app.models import AuditLog
 
 PUBLIC = {"/api/v1/health", "/api/v1/auth/login", "/api/v1/auth/server-key",
           "/api/v1/auth/refresh", "/api/v1/auth/logout",
+          "/api/v1/auth/mfa/setup", "/api/v1/auth/mfa/verify",  # second factor: pre-session, needs the factor-1 token
           "/api/v1/auth/keys", "/api/v1/auth/keys/{key_id}/revoke",
           # forgot password is pre-login by nature; change-password must work while must_change_password blocks
           # every permission-checked route (it still requires a signed request)

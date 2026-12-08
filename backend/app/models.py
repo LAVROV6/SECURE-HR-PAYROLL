@@ -1,17 +1,15 @@
-from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (JSON, Boolean, Column, Date, DateTime, ForeignKey, Integer, Numeric,
                         Index, LargeBinary, String, Table, Text, TypeDecorator, UniqueConstraint, event)
 from sqlalchemy.orm import declarative_base, relationship
 
+from .clock import utcnow  # noqa: F401  (re-exported: settings_store imports it from here)
 from .crypto import decrypt, encrypt
 
 Base = declarative_base()
 
 
-def utcnow():
-    return datetime.utcnow()
 
 
 class EncText(TypeDecorator):
@@ -71,10 +69,25 @@ class User(Base):
     locked_until = Column(DateTime)
     last_login_at = Column(DateTime)
     must_change_password = Column(Boolean, default=False, nullable=False)  # set by admin-assigned temporary passwords
+    # Second factor (TOTP, RFC 6238). The secret is AES-256-GCM ciphertext (see app/mfa.py); totp_last_step is the
+    # last accepted 30-second step, so a code can never be used twice.
+    totp_secret = Column(LargeBinary)
+    totp_enabled = Column(Boolean, default=False, nullable=False)
+    totp_last_step = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime, default=utcnow)
     employee_id = Column(Integer, ForeignKey("employees.id", use_alter=True, name="fk_users_employee_id"),
                          unique=True)  # self-service link (EMPLOYEE role); use_alter breaks the users<->employees cycle
     role = relationship("Role")
+
+
+class MfaRecoveryCode(Base):
+    """Single-use recovery codes, stored only as keyed SHA-256 hashes (HMAC with a key derived from the master key)."""
+    __tablename__ = "mfa_recovery_codes"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    code_hash = Column(String(255), nullable=False)
+    used_at = Column(DateTime)
+    created_at = Column(DateTime, default=utcnow)
 
 
 class UserPublicKey(Base):

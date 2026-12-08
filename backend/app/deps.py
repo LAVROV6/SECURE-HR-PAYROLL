@@ -1,5 +1,5 @@
 from . import security
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.exc import IntegrityError
@@ -11,6 +11,7 @@ from .crypto import sha256_hex, verify
 from .db import get_db
 from .models import RequestNonce, User, UserPublicKey
 from .security import decode_token
+from .clock import utcnow
 
 
 def bearer(request: Request) -> str | None:
@@ -63,7 +64,7 @@ async def verify_signature(request: Request, db: Session, user: User):
     if not verify(key.public_key_pem, msg, sig):
         _sig_fail(db, request, user, "signature mismatch")
     # replay check happens only after the signature is valid, so attackers cannot burn nonces
-    now = datetime.utcnow()
+    now = utcnow()
     db.query(RequestNonce).filter(RequestNonce.seen_at < now - timedelta(seconds=settings.ts_window * 2)).delete()
     try:
         db.add(RequestNonce(nonce=nonce, key_id=key_id, seen_at=now))

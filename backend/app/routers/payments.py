@@ -4,7 +4,6 @@ Life cycle: a payment is created (PENDING) for every payroll record when its run
 Finance marks it PAID (with the bank's transaction reference) or FAILED (with a reason; it can be paid
 again later). Reconciliation matches bank-statement lines to payments by reference and EXACT amount.
 """
-from datetime import datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -16,6 +15,7 @@ from ..audit import audit
 from ..db import get_db
 from ..deps import require_permission
 from ..models import Employee, Payment, PayrollRecord, PayrollRun
+from ..clock import utcnow
 
 router = APIRouter(tags=["payments"])
 CENT = Decimal("0.01")
@@ -113,7 +113,7 @@ def mark_paid(pid: int, body: PaidIn, request: Request, actor=Depends(require_pe
     p = _payment(db, pid)
     if p.status == "PAID":
         raise HTTPException(409, "Payment is already marked paid")
-    p.status, p.bank_reference, p.paid_at, p.failure_reason, p.updated_by = "PAID", body.bank_reference, datetime.utcnow(), None, actor.id
+    p.status, p.bank_reference, p.paid_at, p.failure_reason, p.updated_by = "PAID", body.bank_reference, utcnow(), None, actor.id
     audit(db, "payment.paid", "SUCCESS", user=actor, request=request, resource_type="payment", resource_id=p.id,
           details={"reference": p.reference}, signed=True)
     db.commit()
@@ -142,7 +142,7 @@ def reconcile(body: ReconcileIn, request: Request, actor=Depends(require_permiss
     result = {"matched": [], "already_reconciled": [], "amount_mismatch": [], "unknown_reference": [],
               "duplicate_in_statement": []}
     seen = set()
-    now = datetime.utcnow()
+    now = utcnow()
     for ln in body.lines:
         ref = ln.reference.strip()
         if ref in seen:

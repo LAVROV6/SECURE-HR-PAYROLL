@@ -69,6 +69,7 @@ Write them down; they are only stored as Argon2id hashes.
 ```bash
 sudo mysql -e "SHOW GRANTS FOR 'hr_app'@'localhost';"
 sudo mysql hrdb -e "SHOW TABLES; SHOW TRIGGERS;"
+sudo mysql hrdb -e "SELECT username, totp_enabled, HEX(LEFT(totp_secret,16)) FROM users;"   # 2FA secrets: ciphertext
 # after an employee was registered: personal data is unreadable ciphertext
 sudo mysql hrdb -e "SELECT employee_number, HEX(LEFT(national_id,16)) FROM employees;"
 ```

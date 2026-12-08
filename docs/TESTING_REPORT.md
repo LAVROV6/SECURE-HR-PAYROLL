@@ -1,9 +1,11 @@
 # Testing report
 
-Environment: Ubuntu (Linux 7.0), Python 3.14.4, Node 22.17, FastAPI 0.162, SQLAlchemy 2.1, Alembic 1.20,
-MySQL Server 8.4.13 (installed), Chromium via Playwright 1.65. Date: 27 Nov 2026.
+**Latest run: 8 Dec 2026.** Environment: Ubuntu 24.04, Python 3.13, Node 22, FastAPI, SQLAlchemy 2, Alembic,
+**MySQL Server 8.0.46**, Chrome 158 (headless, via Playwright). Raw outputs: [test-results/](test-results/).
+Earlier run (27 Nov 2026, Python 3.14, MySQL 8.4) is kept below where still relevant.
 
-**Change on 27 Nov 2026:** two-factor authentication (TOTP) was removed at the owner's request; login is username + password. The 2FA tests were removed with it.
+**Change on 8 Dec 2026:** two-factor authentication (TOTP, RFC 6238) was **restored** because the course
+specification requires it (it had been removed on 27 Nov). Every suite below signs in with password + code.
 
 **Rule used for this report: a result is listed as PASSED only if the test was actually executed.**
 Items that could not be executed are listed as NOT RUN, with the reason.
@@ -12,23 +14,37 @@ Items that could not be executed are listed as NOT RUN, with the reason.
 
 | Suite | How to run | Result |
 |---|---|---|
-| Backend unit/integration tests (SQLite) | `cd backend && venv/bin/pytest -q` | **PASSED, 147/147** |
-| Backend tests against MySQL 8 (`hrdb_test`) | `set -a; . ./.env.mysql-test; set +a; venv/bin/pytest -q` | **NOT RUN**: MySQL is now set up (`setup_mysql.sh` done, app runs on `hrdb`), but the test suite has not yet been run against `hrdb_test` |
-| Migration ↔ model consistency | `alembic upgrade head && alembic check` on an empty database | **PASSED**: "No new upgrade operations detected"; upgrade 0001 → 0011 with data keeps rows (`tools/check_migrations.sh`, SQLite) |
-| Migration 0011 (remove 2FA) on the real MySQL `hrdb` | `alembic upgrade head` | **PASSED**: totp_* columns and `mfa_recovery_codes` dropped, 4 users kept |
-| Browser signing code vs live backend | `frontend/scripts/e2e.mjs` (via `npm run test:e2e`) | **PASSED, 10/10** |
-| Real UI in Chromium, all roles | `frontend/scripts/ui_test.py` (via `npm run test:e2e`) | **PASSED, 24/24**, no console errors |
-| Same UI test over HTTPS on the LAN interface | backend on `https://192.168.0.51:8443` (TLS), Vite proxy with CA verification | **PASSED, 15/15** with the earlier UI test (which still included 2FA); **not re-run** with the current 24-check version |
-| TLS checks | curl/openssl against the HTTPS backend | **PASSED** (details below) |
-| Wrong encryption key detection | start-up with a different `FIELD_MASTER_KEY` | **PASSED**: refused to start with a clear message |
+| Backend unit/integration tests (SQLite) | `cd backend && venv/bin/pytest -q` | **PASSED, 176/176**, no warnings (run with `-W error::DeprecationWarning`) ([output](test-results/pytest_sqlite.txt)) |
+| Backend tests against MySQL 8 (`hrdb_test`) | `set -a; . ./.env.mysql-test; set +a; venv/bin/pytest -q` | **PASSED, 176/176**, no warnings ([output](test-results/pytest_mysql.txt)) |
+| Migration ↔ model consistency | `bash backend/tools/check_migrations.sh` | **PASSED**: "No new upgrade operations detected"; upgrade 0001 → 0013 with data keeps rows ([output](test-results/check_migrations.txt)) |
+| Fresh MySQL setup + migrations 0001 → 0013 | `bash deploy/setup_mysql.sh` on a new MySQL 8.0.46 | **PASSED**: 29 tables, `hr_app` cannot create tables |
+| Browser signing code + UI, **on MySQL as `hr_app`** (least privilege) | backend on `hrdb` with the real grants, Vite proxy, `e2e.mjs` + `ui_test.py` | **PASSED, 12/12 and 26/26** ([output](test-results/e2e_ui_mysql.txt)). Proves every table the UI touches has the grants it needs |
+| Browser signing code + UI (SQLite throwaway stack) | `npm run test:e2e` | **PASSED, 12/12 and 26/26 in 4 of 4 consecutive runs** after the fix below ([output](test-results/e2e_ui_sqlite.txt)). Before it, check 25 failed intermittently (2 of 3 runs at worst): the *Role* field's accessible name included every option once the roles had loaded, so the exact label match only worked if the test was faster than the page. Fixed in `Field` (AUDIT_REPORT #28) |
+| MySQL security checks (grants, triggers, ciphertext) | `docs/MYSQL_SETUP.md` §4 | **PASSED** ([output](test-results/mysql_checks.txt)): `hr_app` has table-level grants only; DROP/UPDATE/DELETE on `audit_log` denied to `hr_app`; even the MySQL administrator gets `ERROR 1644 audit_log is append-only`; national ID, bank account, phone, salary amounts and 2FA secrets are AES-GCM ciphertext; passwords Argon2id; recovery codes HMAC-SHA256 |
+| Same UI test over HTTPS on the LAN interface | backend on `https://192.168.0.51:8443` (TLS), Vite proxy with CA verification | **PASSED, 15/15** on 27 Nov with the earlier UI test; **not re-run** with the current 26-check version (needs the owner's laptop) |
+| TLS checks | curl/openssl against the HTTPS backend | **PASSED** on 27 Nov (details below) |
+| Wrong encryption key detection | start-up with a different `FIELD_MASTER_KEY` | **PASSED** on 27 Nov: refused to start with a clear message |
 | Production build | `npx vite build` | **PASSED** |
-| Two separate computers | `docs/DEPLOYMENT_TWO_COMPUTERS.md`, `scripts/check_server.sh` | **NOT RUN**: only one computer was available |
+| Two separate computers | `docs/DEPLOYMENT_TWO_COMPUTERS.md`, `scripts/check_server.sh` | **NOT RUN**: needs two physical computers (owner) |
 
-## Backend tests (147)
+## Two-factor authentication tests (`test_mfa.py`, 14, plus 7 in `test_auth.py`)
+
+RFC 6238 reference vectors (SHA-1) · enrolment: QR/otpauth URI, secret stored as AES-GCM ciphertext,
+8 recovery codes stored only as hashes · password alone issues no session (the factor-1 token is refused by
+`/auth/keys`) · access token refused as factor-1 token · wrong code refused and audited · **same code cannot be
+used twice** (replay) · code from 5 minutes ago refused · wrong codes lock the account like wrong passwords ·
+recovery code works once · recovery codes not accepted before enrolment · invalid / malformed tokens ·
+admin *Reset 2FA* ends sessions and forces re-enrolment (signed, audited) · RBAC + no self-reset ·
+setup idempotent until enrolment completes. UI checks 2–3 cover the same in the browser (enrolment screen,
+wrong code, recovery codes shown once, recovery code single use).
+
+## Backend tests (176)
 
 | File | Tests | Covers |
 |---|---|---|
-| `test_auth.py` | 7 | wrong password audited, unknown user same error, password login issues tokens + audited, success resets failed count, removed 2FA endpoints return 404, lock-out, refresh rotation + reuse detection |
+| `test_auth.py` | 7 | wrong password audited, unknown user same error, password alone issues no session, password + code issues tokens + audited, success resets failed count, lock-out, refresh rotation + reuse detection |
+| `test_mfa.py` | 14 | two-factor authentication (see the section above) |
+| `test_password_reset.py` | 15 | forgot-password flow with RSA-OAEP delivery, admin resets, temporary password must be changed |
 | `test_signatures.py` | 11 | signed accepted; unsigned, tampered body/path/method, replayed, stale, other user's key, revoked key rejected; response signature verified + tamper detected; signature stored in audit |
 | `test_rbac.py` | 21 | every route declares a permission; **every protected endpoint (31) × {no token, unsigned, each unauthorized role}**; 14 forbidden role/endpoint cells; denials audited; 401 unauthenticated; no escalation via body; deactivated user loses access; SQL-injection strings inert |
 | `test_encryption_payroll.py` | 13 | PII and salary ciphertext in DB; field visibility per role; blind index duplicate detection; GCM tamper; no cross-column ciphertext; payroll calculation; idempotent run; separation of duties; process only after approval; **rollback on mid-run failure**; audit has no amounts; audit append-only; admin sees no salaries |
@@ -37,7 +53,7 @@ Items that could not be executed are listed as NOT RUN, with the reason.
 | `test_m1_payslips.py` … `test_m8_selfservice.py` | 62 | modules 1–8: payslips (6), approvals (11), attendance (8), leave (9), lifecycle (4), reports (6), payments (6), budgets (4), employee self-service (8) |
 | `test_csv_import.py` | 4 | CSV import: column mapping, category/contract mapping, payroll gross/net equal the CSV, re-run creates no duplicates, bad rows reported while good rows import, dry run writes nothing |
 
-Last run: `147 passed, 1 warning in 133.66s` (the warning is a Starlette deprecation notice in the test client).
+Last run: `176 passed, 1 warning` on SQLite and on MySQL (the warning is a Starlette deprecation notice in the test client).
 
 Note on an earlier result: before the fixes, the same suite gave **32 failed / 21 passed**, not the
 "53 passed" stated in the original README (see `AUDIT_REPORT.md` #1).
@@ -47,24 +63,28 @@ Note on an earlier result: before the fixes, the same suite gave **32 failed / 2
 `npm run test:e2e` builds a throwaway stack (temporary SQLite database, random keys, backend on 8100,
 Vite on 5180), runs both suites, then deletes everything.
 
-`e2e.mjs` (browser code in Node), 10/10:
-password login + key registration; signed GET with response verification; HR/Finance field visibility;
+`e2e.mjs` (browser code in Node), 12/12:
+password + TOTP login (wrong code refused) + key registration; signed GET with response verification; HR/Finance field visibility;
 403s through the signed client; payroll separation of duties; body altered after signing → 401;
 replayed request → 401; altered / wrong-nonce response rejected; audit shows signature.invalid /
-signature.replay / signed approvals without amounts; logout invalidates the signed session.
+signature.replay / signed approvals without amounts; logout invalidates the signed session;
+**11** two refreshes started at the same moment share one call, and 4 parallel requests with an expired access
+token survive (fails on the previous client: the second refresh reused the token and the server ended the session);
+**12** signing out waits for requests already running, so they complete and no `signature.invalid` is logged.
 
-`ui_test.py` (headless Chromium), 24/24:
-1 login errors (empty, wrong password) · 2 admin password login opens the dashboard ·
-3 departments create/rename/duplicate error · 4 user creation with password policy, role change, deactivation ·
-5 permission matrix, own role locked · 6 settings validated on the server · 7 audit log + result filter, overview ·
-8 HR form validation, registration, PII visible / bank hidden · 9 HR edit, view record, search · 10 contracts add + end ·
-11 attendance clock-in, manual entry, absences, filters · 12 leave request with working-day count; requester cannot approve ·
-13 second HR officer approves leave, balance drops · 14 salary validation, changes PENDING ·
-15 allowance / bonus / deduction / overtime (8 h × 31.25 = 250.00) + delete · 16 Finance sees bank, not national ID ·
-17 second officer approves salary changes · 18 run calculated with correct gross/net, no self-approval, duplicate refused ·
-19 approve (budget warning) + process; payment and history · 20 payslip lines, signed PDF, approval trail ·
-21 dashboard, reports, Excel export · 22 payments paid + reconciled, wrong amount reported ·
-23 employee self-service portal · 24 no browser console/page errors.
+`ui_test.py` (headless Chromium/Chrome), 26/26:
+1 login errors (empty, wrong password) · 2 2FA enrolment (QR + key), wrong code refused, recovery codes shown once ·
+3 recovery code works once · 4 admin password + code opens the dashboard ·
+5 departments create/rename/duplicate error · 6 user creation with password policy, role change, deactivation ·
+7 permission matrix, own role locked · 8 settings validated on the server · 9 audit log + result filter, overview ·
+10 HR form validation, registration, PII visible / bank hidden · 11 HR edit, view record, search · 12 contracts add + end ·
+13 attendance clock-in, manual entry, absences, filters · 14 leave request with working-day count; requester cannot approve ·
+15 second HR officer approves leave, balance drops · 16 salary validation, changes PENDING ·
+17 allowance / bonus / deduction / overtime (8 h × 31.25 = 250.00) + delete · 18 Finance sees bank, not national ID ·
+19 second officer approves salary changes · 20 run calculated with correct gross/net, no self-approval, duplicate refused ·
+21 approve (budget warning) + process; payment and history · 22 payslip lines, signed PDF, approval trail ·
+23 dashboard, reports, Excel export · 24 payments paid + reconciled, wrong amount reported ·
+25 employee self-service portal · 26 no browser console/page errors.
 
 Screenshots from the run: `docs/screenshots/`.
 
@@ -103,10 +123,11 @@ This exercises real TLS over the network interface, certificate verification and
 
 ## Still to execute (needs the owner)
 
-1. **MySQL 8**: setup is done and the app runs on MySQL. Still to run:
-   `set -a; . ./.env.mysql-test; set +a; venv/bin/pytest -q`, and the checks in
-   `docs/MYSQL_SETUP.md` §4 (grants, ciphertext, append-only trigger; `SHOW TRIGGERS` needs `sudo mysql`).
-2. **Two computers**: `docs/DEPLOYMENT_TWO_COMPUTERS.md`, including `scripts/check_server.sh` from
-   Computer 2 and the audit-log IP check.
+1. **Two computers**: `docs/DEPLOYMENT_TWO_COMPUTERS.md`, including `scripts/check_server.sh` from
+   Computer 2, the audit-log IP check, and one sign-in with 2FA from Computer 2.
+2. **UI test over HTTPS on the LAN** with the current 26-check `ui_test.py`.
+3. **On the laptop's own MySQL** (8.4): apply the upgrade (`README.md` → *Upgrading an existing installation*), then
+   re-run `pytest` against `hrdb_test` there.
 
-Record those results here when done.
+The MySQL test suite and the MySQL checks, open on 27 Nov, were executed on 8 Dec (see the summary).
+Record the remaining results here when done.

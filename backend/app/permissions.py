@@ -3,7 +3,7 @@
 The backend enforces these codes on every route (see deps.require_permission); the frontend
 only uses them to hide buttons, it is never trusted."""
 ADMIN = [
-    "user:create", "user:read", "user:update",
+    "user:create", "user:read", "user:update", "user:reset_mfa",
     "role:read", "role:update", "department:create", "department:read",
     "department:update", "audit_log:read", "settings:read", "settings:update",
 ]

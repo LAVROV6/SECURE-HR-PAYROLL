@@ -105,6 +105,10 @@ PASS  development port 8000 is not reachable
 
 ## Notes
 
+* **Two-factor codes depend on Computer 1's clock.** The server accepts a code for the current 30-second
+  step ±1 step. Check `timedatectl` on Computer 1 shows `System clock synchronized: yes` (enable with
+  `sudo timedatectl set-ntp true`); the phone with the authenticator app must use automatic time too.
+  Computer 2's clock does not matter for the codes (it only signs requests, which allow ±120 s).
 * If Computer 1's IP changes (DHCP), rerun `bash deploy/make_certs.sh <new-ip>` (the CA is kept, so
   Computer 2 does not need a new `ca.pem`), restart the backend and update the ufw rule. Reserving a
   fixed IP for Computer 1 in the router avoids this.

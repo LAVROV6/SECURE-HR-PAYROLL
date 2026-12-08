@@ -1,4 +1,4 @@
 -r requirements.txt
 pytest
-httpx
+httpx2   # test client transport recommended by Starlette (replaces httpx, avoids its deprecation warning)
 playwright

@@ -1,0 +1,123 @@
+# MySQL security checks (docs/MYSQL_SETUP.md section 4)
+# Run: 2026-12-08 15:22 UTC, MySQL 8.0.46-0ubuntu0.24.04.6, after the 26-check UI test ran against this database as hr_app
+
+$ sudo mysql -e "SHOW GRANTS FOR 'hr_app'@'localhost';"
+Grants for hr_app@localhost
+GRANT USAGE ON *.* TO `hr_app`@`localhost`
+GRANT SELECT ON `hrdb`.`alembic_version` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT ON `hrdb`.`approval_events` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE, DELETE ON `hrdb`.`attendance_records` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT ON `hrdb`.`audit_log` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`department_budgets` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`departments` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`employee_salary_rates` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`employees` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`employment_contracts` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`employment_events` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`leave_allocations` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`leave_requests` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`leave_types` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`lifecycle_tasks` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE, DELETE ON `hrdb`.`mfa_recovery_codes` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`password_reset_requests` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE, DELETE ON `hrdb`.`pay_items` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`payment_runs` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`payments` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`payroll_record_items` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`payroll_records` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`permissions` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`refresh_tokens` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE, DELETE ON `hrdb`.`request_nonces` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE, DELETE ON `hrdb`.`role_permissions` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`roles` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`system_settings` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`user_public_keys` TO `hr_app`@`localhost`
+GRANT SELECT, INSERT, UPDATE ON `hrdb`.`users` TO `hr_app`@`localhost`
+
+$ sudo mysql hrdb -e "SHOW TRIGGERS\G" (abridged)
+TRIGGER_NAME	EVENT_MANIPULATION	EVENT_OBJECT_TABLE	ACTION_TIMING
+audit_no_update	UPDATE	audit_log	BEFORE
+audit_no_delete	DELETE	audit_log	BEFORE
+
+$ sudo mysql hrdb -e "SELECT employee_number, HEX(LEFT(national_id,16)), HEX(LEFT(bank_account,16)), HEX(LEFT(phone,16)) FROM employees;"
+employee_number	national_id_hex	bank_hex	phone_hex
+E100	01DE2C563D785265221F7BE0CD786A31	0188ED9B7AAC8B284FEED8155406D917	NULL
+E101	NULL	NULL	NULL
+E102	NULL	NULL	014527335DE3A2DF6154C7574675ACEB
+
+$ sudo mysql hrdb -e "SELECT employee_id, HEX(LEFT(amount,16)) FROM employee_salary_rates LIMIT 3;"
+employee_id	amount_hex
+1	0133780E6FD7EC82A564785BA812B6A2
+2	012A5BC06E1DDE690545AE062AAE6F47
+
+$ sudo mysql hrdb -e "SELECT username, totp_enabled, HEX(LEFT(totp_secret,16)) FROM users;"
+username	totp_enabled	totp_secret_hex	password_hash
+admin1	1	01DB20AC2F01AAD29543DCB679503398	$argon2id$v=19$m=65536,t=3,p=4
+hr1	1	01AD7115E77593EB96B27769D663B183	$argon2id$v=19$m=65536,t=3,p=4
+fin1	1	013752333986BC931808DCDF4D8936C3	$argon2id$v=19$m=65536,t=3,p=4
+fin2	1	010816ECCD6431027AEA6DDFF11576B5	$argon2id$v=19$m=65536,t=3,p=4
+hr2	0	NULL	$argon2id$v=19$m=65536,t=3,p=4
+hr2b	1	0181B6F908D2B9B9A86D0C35859838ED	$argon2id$v=19$m=65536,t=3,p=4
+ada	1	018B6D64F3EFFD7D9351EE82DA03F5E2	$argon2id$v=19$m=65536,t=3,p=4
+
+$ sudo mysql hrdb -e "SELECT user_id, code_hash FROM mfa_recovery_codes LIMIT 2;"
+user_id	code_hash	used_at
+1	92ff852e054996487c8c15ded332392fe03a1fd9560cbdb5c02e169e099497b0	2026-12-08 15:22:00
+1	8eea0e6c969e8da5f1ecb5f0d90b767e2348630577b1e1fc645b3ef9e8a74154	NULL
+
+$ sudo mysql hrdb -e "UPDATE audit_log SET action='x' WHERE id=1;"   (as the MySQL administrator)
+ERROR 1644 (45000) at line 1: audit_log is append-only
+
+$ sudo mysql hrdb -e "DELETE FROM audit_log WHERE id=1;"
+ERROR 1644 (45000) at line 1: audit_log is append-only
+
+$ (as hr_app) DROP TABLE employees; / DELETE FROM audit_log;
+DROP TABLE employees: refused -> (1142, "DROP command denied to user 'hr_app'@'localhost' for table 'employees'")
+DELETE FROM audit_log WHERE id=1: refused -> (1142, "DELETE command denied to user 'hr_app'@'localhost' for table 'audit_log'")
+UPDATE audit_log SET action='x' WHERE id=1: refused -> (1142, "UPDATE command denied to user 'hr_app'@'localhost' for table 'audit_log'")
+
+$ audit trail of the run (counts by action/result)
+action	result	n
+allowance.create	SUCCESS	1
+attendance.clock_in	SUCCESS	1
+attendance.create	SUCCESS	1
+attendance.mark_absences	SUCCESS	1
+audit_log.view	SUCCESS	12
+auth.key_register	SUCCESS	10
+auth.key_revoke	SUCCESS	10
+auth.login	FAILURE	1
+auth.login	SUCCESS	10
+auth.logout	SUCCESS	10
+auth.mfa	FAILURE	2
+auth.mfa_enroll	SUCCESS	6
+auth.mfa_setup	SUCCESS	12
+auth.password	SUCCESS	11
+auth.token_refresh	SUCCESS	1
+bonus.create	SUCCESS	2
+bonus.delete	SUCCESS	1
+budget.create	SUCCESS	1
+contract.create	SUCCESS	2
+contract.update	SUCCESS	1
+deduction.create	SUCCESS	1
+department.create	SUCCESS	2
+department.update	SUCCESS	1
+employee.create	SUCCESS	3
+employee.onboarding_start	SUCCESS	1
+employee.read_sensitive	SUCCESS	3
+employee.task_update	SUCCESS	1
+employee.update	SUCCESS	1
+leave.approve	SUCCESS	1
+leave.request	SUCCESS	2
+overtime.create	SUCCESS	1
+payment.paid	SUCCESS	1
+payment.reconcile	SUCCESS	1
+payroll_run.approve	SUCCESS	1
+payroll_run.create	SUCCESS	1
+payroll_run.process	SUCCESS	1
+payslip.download	SUCCESS	2
+report.export	SUCCESS	1
+salary_rate.approve	SUCCESS	2
+salary_rate.update	SUCCESS	2
+signature.invalid	DENIED	1
+user.create	SUCCESS	3
+user.update	SUCCESS	2

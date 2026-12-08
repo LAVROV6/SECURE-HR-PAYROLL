@@ -1,4 +1,3 @@
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -9,9 +8,10 @@ from ..audit import audit
 from ..crypto import rsa_encrypt
 from ..db import get_db
 from ..deps import require_permission, user_permissions
-from ..models import (AuditLog, Department, Employee, PasswordResetRequest, Permission, RefreshToken, Role,
+from ..models import (AuditLog, MfaRecoveryCode, Department, Employee, PasswordResetRequest, Permission, RefreshToken, Role,
                       User, UserPublicKey)
 from ..security import hash_password, password_problem
+from ..clock import utcnow
 
 router = APIRouter(tags=["admin"])
 
@@ -30,7 +30,7 @@ def set_temporary_password(db, u: User, pw: str):
     u.password_hash = hash_password(pw)
     u.must_change_password = True
     u.failed_count, u.locked_until = 0, None
-    now = datetime.utcnow()
+    now = utcnow()
     for t in db.query(RefreshToken).filter_by(user_id=u.id, revoked_at=None):
         t.revoked_at = now
     for k in db.query(UserPublicKey).filter_by(user_id=u.id, revoked_at=None):
@@ -75,6 +75,7 @@ class DeptPatch(BaseModel):
 def _user_out(u):
     return {"id": u.id, "username": u.username, "role": u.role.name, "is_active": u.is_active,
             "employee_id": u.employee_id, "must_change_password": u.must_change_password,
+            "mfa_enabled": bool(u.totp_enabled),
             "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None}
 
 
@@ -146,7 +147,7 @@ def patch_user(user_id: int, body: UserPatch, request: Request,
         changed.append("is_active")
         if not body.is_active:
             for t in db.query(RefreshToken).filter_by(user_id=u.id, revoked_at=None):
-                t.revoked_at = datetime.utcnow()
+                t.revoked_at = utcnow()
     audit(db, "user.update", "SUCCESS", user=actor, request=request, resource_type="user",
           resource_id=u.id, details={"changed": changed}, signed=True)
     db.commit()
@@ -165,6 +166,35 @@ def reset_password(user_id: int, body: PasswordIn, request: Request,
     _check_password_strength(body.password)
     set_temporary_password(db, u, body.password)
     audit(db, "user.reset_password", "SUCCESS", user=actor, request=request, resource_type="user",
+          resource_id=u.id, signed=True)
+    db.commit()
+    return {"ok": True}
+
+
+def clear_mfa(db, u: User):
+    """Removes the user's second factor so they enrol again at next sign-in, and ends their sessions/keys.
+    Caller audits and commits."""
+    u.totp_secret, u.totp_enabled, u.totp_last_step = None, False, 0
+    db.query(MfaRecoveryCode).filter_by(user_id=u.id).delete()
+    now = utcnow()
+    for t in db.query(RefreshToken).filter_by(user_id=u.id, revoked_at=None):
+        t.revoked_at = now
+    for k in db.query(UserPublicKey).filter_by(user_id=u.id, revoked_at=None):
+        k.revoked_at = now
+
+
+@router.post("/users/{user_id}/reset-mfa")
+def reset_mfa(user_id: int, request: Request, actor=Depends(require_permission("user:reset_mfa")),
+              db: Session = Depends(get_db)):
+    """For a user who lost their authenticator and recovery codes. Not allowed on one's own account
+    (another administrator, or tools/reset_mfa.py on the server console, must do it)."""
+    u = db.get(User, user_id)
+    if u is None:
+        raise HTTPException(404, "Not found")
+    if u.id == actor.id:
+        raise HTTPException(400, "You cannot reset your own two-factor authentication")
+    clear_mfa(db, u)
+    audit(db, "user.reset_mfa", "SUCCESS", user=actor, request=request, resource_type="user",
           resource_id=u.id, signed=True)
     db.commit()
     return {"ok": True}
@@ -204,7 +234,7 @@ def approve_reset_request(req_id: int, body: ResetApproveIn, request: Request,
     _check_password_strength(body.password)
     set_temporary_password(db, r.user, body.password)
     r.encrypted_password = rsa_encrypt(r.public_key_pem, body.password)
-    r.status, r.decided_at, r.decided_by = "APPROVED", datetime.utcnow(), actor.id
+    r.status, r.decided_at, r.decided_by = "APPROVED", utcnow(), actor.id
     audit(db, "user.password_reset_approve", "SUCCESS", user=actor, request=request,
           resource_type="password_reset_request", resource_id=r.id,
           details={"target_user": r.user_id, "key_fingerprint": r.key_fingerprint}, signed=True)
@@ -216,7 +246,7 @@ def approve_reset_request(req_id: int, body: ResetApproveIn, request: Request,
 def reject_reset_request(req_id: int, request: Request, actor=Depends(require_permission("user:update")),
                          db: Session = Depends(get_db)):
     r = _pending_request(db, req_id)
-    r.status, r.decided_at, r.decided_by = "REJECTED", datetime.utcnow(), actor.id
+    r.status, r.decided_at, r.decided_by = "REJECTED", utcnow(), actor.id
     audit(db, "user.password_reset_reject", "SUCCESS", user=actor, request=request,
           resource_type="password_reset_request", resource_id=r.id, details={"target_user": r.user_id}, signed=True)
     db.commit()

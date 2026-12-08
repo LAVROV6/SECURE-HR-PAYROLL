@@ -1,6 +1,7 @@
 // End-to-end check of the BROWSER signing code (src/lib) against a running backend.
 // Usage: BASE=http://127.0.0.1:8000 PW=... node scripts/e2e.mjs
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
 import { ApiClient, ApiError } from '../src/lib/api.js'
 import { signRequest, verifyResponse } from '../src/lib/signing.js'
 
@@ -9,9 +10,28 @@ const PW = process.env.PW
 let step = 0
 const ok = (msg) => console.log(`PASS ${++step}. ${msg}`)
 
+// RFC 6238 TOTP (SHA-1, 6 digits, 30 s), as an authenticator app computes it
+const TOTP = {}
+function base32(s) {
+  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = ''
+  for (const c of s.replace(/=+$/, '')) bits += A.indexOf(c).toString(2).padStart(5, '0')
+  return Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)))
+}
+function totp(username) {
+  const t = TOTP[username]; const now = Math.floor(Date.now() / 30000)
+  const step = Math.max(now, t.last + 1); t.last = step
+  const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(step))
+  const d = createHmac('sha1', base32(t.secret)).update(msg).digest(); const o = d[d.length - 1] & 15
+  return String((d.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, '0')
+}
+
 async function loggedIn(username) {
   const api = new ApiClient(BASE)
-  const u = await api.login(username, PW)
+  const f1 = await api.login(username, PW)
+  assert.ok(f1.mfaToken && !api.access, 'password alone gives no session')
+  if (!f1.mfaEnrolled) TOTP[username] = { secret: (await api.mfaSetup(f1.mfaToken)).secret, last: 0 }
+  await rejects(api.mfaVerify(f1.mfaToken, { code: '12345x' }), 401)
+  const u = await api.mfaVerify(f1.mfaToken, { code: totp(username) })
   assert.equal(u.username, username)
   assert.ok(api.keyId, 'RSA signing key registered')
   return api
@@ -22,7 +42,7 @@ const rejects = async (p, status) => {
 }
 
 const admin = await loggedIn('admin1')
-ok('admin: password login, key registered, tokens issued')
+ok('admin: password + TOTP second factor (wrong code refused), key registered, tokens issued')
 const hr = await loggedIn('hr1')
 const fin = await loggedIn('fin1')
 const fin2 = await loggedIn('fin2')
@@ -111,4 +131,26 @@ assert.equal(await signedFetch(stale, { method: 'GET', path: '/api/v1/department
 await hr.logout()
 assert.equal(await signedFetch(stale, { method: 'GET', path: '/api/v1/departments' }), 401)
 ok('roles endpoint returns the permission catalogue; after logout the old signed session no longer works (401)')
+// Session robustness: parallel 401s must share one refresh (refresh tokens are single-use; reusing one
+// is treated as theft and ends every session), and signing out must not cut requests that are still running.
+let lost = 0
+const fin3 = await loggedIn('fin2')
+fin3.onSessionLost = () => { lost += 1 }
+// two 401s handled at the same moment (what real network latency produces) start two refreshes together
+assert.deepEqual(await Promise.all([fin3.tryRefresh(), fin3.tryRefresh()]), [true, true])
+fin3.access = fin3.access.slice(0, -4) + 'AAAA' // as if the 15-minute access token had just expired
+const lists = await Promise.all(['/employees', '/payroll/runs', '/departments', '/approvals/pending'].map((p) => fin3.get(p)))
+assert.ok(lists.every(Boolean) && lost === 0, 'parallel requests survived the refresh')
+assert.ok(Array.isArray(await fin3.get('/departments')), 'session still valid after the shared refresh')
+ok('simultaneous refreshes share ONE call (no token-reuse alarm); parallel requests with an expired token survive')
+
+const countInvalid = async () => (await admin.get('/audit-logs?limit=500')).filter((a) => a.action === 'signature.invalid').length
+const before = await countInvalid()
+const pending = ['/employees', '/payroll/runs', '/departments'].map((p) => fin3.get(p).catch((e) => e))
+await fin3.logout()
+const results = await Promise.all(pending)
+assert.ok(results.every((x) => !(x instanceof Error)), 'requests sent before sign-out completed normally')
+assert.equal(await countInvalid(), before, 'no signature.invalid caused by signing out')
+assert.equal(lost, 0)
+ok('signing out waits for running requests: they complete, and no signature.invalid is logged')
 console.log(`\nAll ${step} end-to-end checks passed against ${BASE}`)
