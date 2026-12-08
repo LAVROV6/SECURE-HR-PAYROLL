@@ -14,12 +14,12 @@ Items that could not be executed are listed as NOT RUN, with the reason.
 
 | Suite | How to run | Result |
 |---|---|---|
-| Backend unit/integration tests (SQLite) | `cd backend && venv/bin/pytest -q` | **PASSED, 176/176** ([output](test-results/pytest_sqlite.txt)) |
-| Backend tests against MySQL 8 (`hrdb_test`) | `set -a; . ./.env.mysql-test; set +a; venv/bin/pytest -q` | **PASSED, 176/176** ([output](test-results/pytest_mysql.txt)) |
+| Backend unit/integration tests (SQLite) | `cd backend && venv/bin/pytest -q` | **PASSED, 176/176**, no warnings (run with `-W error::DeprecationWarning`) ([output](test-results/pytest_sqlite.txt)) |
+| Backend tests against MySQL 8 (`hrdb_test`) | `set -a; . ./.env.mysql-test; set +a; venv/bin/pytest -q` | **PASSED, 176/176**, no warnings ([output](test-results/pytest_mysql.txt)) |
 | Migration ↔ model consistency | `bash backend/tools/check_migrations.sh` | **PASSED**: "No new upgrade operations detected"; upgrade 0001 → 0013 with data keeps rows ([output](test-results/check_migrations.txt)) |
 | Fresh MySQL setup + migrations 0001 → 0013 | `bash deploy/setup_mysql.sh` on a new MySQL 8.0.46 | **PASSED**: 29 tables, `hr_app` cannot create tables |
-| Browser signing code + UI, **on MySQL as `hr_app`** (least privilege) | backend on `hrdb` with the real grants, Vite proxy, `e2e.mjs` + `ui_test.py` | **PASSED, 10/10 and 26/26** ([output](test-results/e2e_ui_mysql.txt)). Proves every table the UI touches has the grants it needs |
-| Browser signing code + UI (SQLite throwaway stack) | `npm run test:e2e` | **PASSED, 10/10 and 26/26** in 3 of 4 runs. One run failed at check 25 with a 30 s timeout waiting for the *Role* field on the Users page; the next two runs passed. The UI test now saves `FAILED.png` when a check fails, to catch the cause if it recurs ([output](test-results/e2e_ui_sqlite.txt)) |
+| Browser signing code + UI, **on MySQL as `hr_app`** (least privilege) | backend on `hrdb` with the real grants, Vite proxy, `e2e.mjs` + `ui_test.py` | **PASSED, 12/12 and 26/26** ([output](test-results/e2e_ui_mysql.txt)). Proves every table the UI touches has the grants it needs |
+| Browser signing code + UI (SQLite throwaway stack) | `npm run test:e2e` | **PASSED, 12/12 and 26/26 in 4 of 4 consecutive runs** after the fix below ([output](test-results/e2e_ui_sqlite.txt)). Before it, check 25 failed intermittently (2 of 3 runs at worst): the *Role* field's accessible name included every option once the roles had loaded, so the exact label match only worked if the test was faster than the page. Fixed in `Field` (AUDIT_REPORT #28) |
 | MySQL security checks (grants, triggers, ciphertext) | `docs/MYSQL_SETUP.md` §4 | **PASSED** ([output](test-results/mysql_checks.txt)): `hr_app` has table-level grants only; DROP/UPDATE/DELETE on `audit_log` denied to `hr_app`; even the MySQL administrator gets `ERROR 1644 audit_log is append-only`; national ID, bank account, phone, salary amounts and 2FA secrets are AES-GCM ciphertext; passwords Argon2id; recovery codes HMAC-SHA256 |
 | Same UI test over HTTPS on the LAN interface | backend on `https://192.168.0.51:8443` (TLS), Vite proxy with CA verification | **PASSED, 15/15** on 27 Nov with the earlier UI test; **not re-run** with the current 26-check version (needs the owner's laptop) |
 | TLS checks | curl/openssl against the HTTPS backend | **PASSED** on 27 Nov (details below) |
@@ -63,11 +63,14 @@ Note on an earlier result: before the fixes, the same suite gave **32 failed / 2
 `npm run test:e2e` builds a throwaway stack (temporary SQLite database, random keys, backend on 8100,
 Vite on 5180), runs both suites, then deletes everything.
 
-`e2e.mjs` (browser code in Node), 10/10:
+`e2e.mjs` (browser code in Node), 12/12:
 password + TOTP login (wrong code refused) + key registration; signed GET with response verification; HR/Finance field visibility;
 403s through the signed client; payroll separation of duties; body altered after signing → 401;
 replayed request → 401; altered / wrong-nonce response rejected; audit shows signature.invalid /
-signature.replay / signed approvals without amounts; logout invalidates the signed session.
+signature.replay / signed approvals without amounts; logout invalidates the signed session;
+**11** two refreshes started at the same moment share one call, and 4 parallel requests with an expired access
+token survive (fails on the previous client: the second refresh reused the token and the server ended the session);
+**12** signing out waits for requests already running, so they complete and no `signature.invalid` is logged.
 
 `ui_test.py` (headless Chromium/Chrome), 26/26:
 1 login errors (empty, wrong password) · 2 2FA enrolment (QR + key), wrong code refused, recovery codes shown once ·

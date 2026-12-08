@@ -1,5 +1,5 @@
 """Tests for overtime, payroll breakdown, edit/delete endpoints, admin guards and validation."""
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 import jwt
@@ -9,6 +9,7 @@ from app.models import AuditLog, PayrollRecord, PayrollRun
 
 from .conftest import PW, add_rate
 from .test_encryption_payroll import RUN, _payroll_ready, _setup_employee
+from app.clock import utcnow
 
 
 def _run(u, key="k-" + "x" * 10, period="2026-11"):
@@ -237,7 +238,7 @@ def test_audit_log_filter_by_result(users):
 # ---------- tokens / misc ----------
 def test_expired_access_token_rejected(users):
     from app.config import settings
-    now = datetime.utcnow()
+    now = utcnow()
     token = jwt.encode({"sub": str(users.hr.user_id), "typ": "access", "iat": now - timedelta(minutes=30),
                         "exp": now - timedelta(minutes=15)}, settings.jwt_secret, algorithm="HS256")
     users.hr.access = token
@@ -245,7 +246,7 @@ def test_expired_access_token_rejected(users):
 
 
 def test_forged_token_rejected(users):
-    now = datetime.utcnow()
+    now = utcnow()
     users.hr.access = jwt.encode({"sub": str(users.hr.user_id), "typ": "access", "exp": now + timedelta(minutes=5)},
                                  "attacker-secret-" + "y" * 30, algorithm="HS256")
     assert users.hr.get("/employees").status_code == 401

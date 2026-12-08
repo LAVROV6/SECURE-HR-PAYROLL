@@ -1,5 +1,5 @@
 """Employee onboarding / offboarding checklists and employment history."""
-from datetime import date, datetime
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -11,6 +11,7 @@ from ..db import get_db
 from ..deps import require_permission
 from ..models import (Contract, Department, Employee, EmploymentEvent, LeaveRequest, LifecycleTask, RefreshToken,
                       User, UserPublicKey)
+from ..clock import utcnow
 
 router = APIRouter(tags=["lifecycle"])
 
@@ -114,7 +115,7 @@ def set_task(task_id: int, body: TaskDone, request: Request, actor=Depends(requi
     t = db.get(LifecycleTask, task_id)
     if t is None:
         raise HTTPException(404, "Task not found")
-    t.done_at, t.done_by = (datetime.utcnow(), actor.id) if body.done else (None, None)
+    t.done_at, t.done_by = (utcnow(), actor.id) if body.done else (None, None)
     t.note = body.note
     db.flush()
     remaining = db.query(LifecycleTask).filter_by(employee_id=t.employee_id, process=t.process, done_at=None).count()
@@ -148,9 +149,9 @@ def offboard(emp_id: int, body: OffboardIn, request: Request, actor=Depends(requ
         for r in db.query(LeaveRequest).filter(LeaveRequest.employee_id == emp_id,
                                                LeaveRequest.status.in_(["PENDING", "APPROVED"]),
                                                LeaveRequest.start_date > body.last_working_day):
-            r.status, r.decided_by, r.decided_at, r.decision_comment = "CANCELLED", actor.id, datetime.utcnow(), "offboarding"
+            r.status, r.decided_by, r.decided_at, r.decision_comment = "CANCELLED", actor.id, utcnow(), "offboarding"
             cancelled += 1
-        now, accounts = datetime.utcnow(), 0
+        now, accounts = utcnow(), 0
         for u in db.query(User).filter_by(employee_id=emp_id, is_active=True):
             u.is_active = False
             accounts += 1

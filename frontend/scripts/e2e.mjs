@@ -131,4 +131,26 @@ assert.equal(await signedFetch(stale, { method: 'GET', path: '/api/v1/department
 await hr.logout()
 assert.equal(await signedFetch(stale, { method: 'GET', path: '/api/v1/departments' }), 401)
 ok('roles endpoint returns the permission catalogue; after logout the old signed session no longer works (401)')
+// Session robustness: parallel 401s must share one refresh (refresh tokens are single-use; reusing one
+// is treated as theft and ends every session), and signing out must not cut requests that are still running.
+let lost = 0
+const fin3 = await loggedIn('fin2')
+fin3.onSessionLost = () => { lost += 1 }
+// two 401s handled at the same moment (what real network latency produces) start two refreshes together
+assert.deepEqual(await Promise.all([fin3.tryRefresh(), fin3.tryRefresh()]), [true, true])
+fin3.access = fin3.access.slice(0, -4) + 'AAAA' // as if the 15-minute access token had just expired
+const lists = await Promise.all(['/employees', '/payroll/runs', '/departments', '/approvals/pending'].map((p) => fin3.get(p)))
+assert.ok(lists.every(Boolean) && lost === 0, 'parallel requests survived the refresh')
+assert.ok(Array.isArray(await fin3.get('/departments')), 'session still valid after the shared refresh')
+ok('simultaneous refreshes share ONE call (no token-reuse alarm); parallel requests with an expired token survive')
+
+const countInvalid = async () => (await admin.get('/audit-logs?limit=500')).filter((a) => a.action === 'signature.invalid').length
+const before = await countInvalid()
+const pending = ['/employees', '/payroll/runs', '/departments'].map((p) => fin3.get(p).catch((e) => e))
+await fin3.logout()
+const results = await Promise.all(pending)
+assert.ok(results.every((x) => !(x instanceof Error)), 'requests sent before sign-out completed normally')
+assert.equal(await countInvalid(), before, 'no signature.invalid caused by signing out')
+assert.equal(lost, 0)
+ok('signing out waits for running requests: they complete, and no signature.invalid is logged')
 console.log(`\nAll ${step} end-to-end checks passed against ${BASE}`)

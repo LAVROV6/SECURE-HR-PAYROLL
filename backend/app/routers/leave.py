@@ -8,7 +8,7 @@ Rules
   * the approver cannot be the requester, nor the employee the leave is for
   * approval re-checks the balance inside the transaction and marks the attendance days ON_LEAVE
 """
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,6 +21,7 @@ from ..audit import audit
 from ..db import get_db
 from ..deps import require_permission
 from ..models import AttendanceRecord, Employee, LeaveAllocation, LeaveRequest, LeaveType
+from ..clock import utcnow
 
 router = APIRouter(tags=["leave"])
 OPEN = ("PENDING", "APPROVED")
@@ -166,7 +167,7 @@ def cancel(db, r: LeaveRequest, actor, request, comment=None):
     today = timeutil.now_local(db).date()
     if r.status == "PENDING" or (r.status == "APPROVED" and r.start_date > today):
         was = r.status
-        r.status, r.decided_by, r.decided_at = "CANCELLED", actor.id, datetime.utcnow()
+        r.status, r.decided_by, r.decided_at = "CANCELLED", actor.id, utcnow()
         if was == "APPROVED":  # undo the ON_LEAVE attendance rows created at approval
             db.query(AttendanceRecord).filter(AttendanceRecord.employee_id == r.employee_id,
                                               AttendanceRecord.work_date >= r.start_date,
@@ -294,7 +295,7 @@ def approve(rid: int, request: Request, body: CommentIn | None = None,
         b = balance(db, r.employee_id, lt, r.start_date.year, exclude_id=r.id)
         if Decimal(r.days) > Decimal(b["available"]):
             raise HTTPException(409, f"Balance no longer sufficient: {r.days} requested, {b['available']} available")
-    r.status, r.decided_by, r.decided_at = "APPROVED", actor.id, datetime.utcnow()
+    r.status, r.decided_by, r.decided_at = "APPROVED", actor.id, utcnow()
     r.decision_comment = body.comment if body else None
     d, marked = r.start_date, 0
     while d <= r.end_date:  # mark attendance ON_LEAVE (replaces SYSTEM absences; keeps real clock-ins)
@@ -323,7 +324,7 @@ def reject(rid: int, body: RejectIn, request: Request, actor=Depends(require_per
     _not_own(actor, r)
     if r.status != "PENDING":
         raise HTTPException(409, f"Request is {r.status}")
-    r.status, r.decided_by, r.decided_at, r.decision_comment = "REJECTED", actor.id, datetime.utcnow(), body.comment
+    r.status, r.decided_by, r.decided_at, r.decision_comment = "REJECTED", actor.id, utcnow(), body.comment
     approvals.record(db, "leave_request", r.id, "REJECTED", actor, comment=body.comment)
     audit(db, "leave.reject", "SUCCESS", user=actor, request=request, resource_type="leave_request", resource_id=r.id,
           signed=True)

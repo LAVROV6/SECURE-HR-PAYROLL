@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Children, cloneElement, isValidElement, useCallback, useEffect, useId, useRef, useState } from 'react'
 
 // Loads data from the API. Keeps the previous data visible while reloading.
 export function useLoad(fn, deps = []) {
@@ -66,9 +66,19 @@ export const Tabs = ({ tabs, active, onChange }) => (
   </nav>
 )
 
-export const Field = ({ label, children }) => (
-  <label className="field"><span>{label}</span>{children}</label>
-)
+// The control is named by the label text ONLY (aria-labelledby). Without it, browsers build the name of a
+// control wrapped in a <label> from the whole label, which for a <select> includes every option
+// ("RoleADMINHR_OFFICER…"): screen readers announce all options as the field name.
+export function Field({ label, children }) {
+  const id = useId()
+  let named = false
+  const kids = Children.map(children, (c) => {
+    if (named || !isValidElement(c) || c.props['aria-label'] || c.props['aria-labelledby']) return c
+    named = true
+    return cloneElement(c, { 'aria-labelledby': id })
+  })
+  return <label className="field"><span id={id}>{label}</span>{kids}</label>
+}
 
 export function Card({ title, children }) {
   return <section className="card">{title && <h3>{title}</h3>}{children}</section>

@@ -118,11 +118,14 @@ function Users({ api }) {
     <>
       {api.can('user:create') && (
         <Card title="Create user">
+          {roles.error && (<div className="row">
+            <Notice error={`Could not load the role list: ${roles.error}`} />
+            <button type="button" className="small" onClick={roles.reload}>Retry</button></div>)}
           <form className="row wrap" onSubmit={create} noValidate>
             <Field label="Username"><input required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></Field>
             <Field label="Initial password"><input type="password" autoComplete="new-password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
             <Field label="Role">
-              <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+              <select value={form.role} disabled={!roleNames.length} onChange={(e) => setForm({ ...form, role: e.target.value })}>
                 {roleNames.map((r) => <option key={r}>{r}</option>)}
               </select></Field>
             {form.role === 'EMPLOYEE' && <Field label="Employee number *"><input value={form.employee_number} onChange={(e) => setForm({ ...form, employee_number: e.target.value })} /></Field>}

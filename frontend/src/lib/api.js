@@ -47,6 +47,7 @@ const decodeJwt = (t) => JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').repl
 export class ApiClient {
   constructor(base = '', { pinSha256 = '', onSessionLost = () => {} } = {}) {
     Object.assign(this, { base, pinSha256, onSessionLost })
+    this.inflight = new Set() // signed requests still waiting for their response (see logout)
     this.reset()
   }
 
@@ -54,6 +55,8 @@ export class ApiClient {
     this.access = this.refresh = this.keyPair = this.keyId = null
     this.userId = null
     this.user = null
+    this.refreshing = null
+    this.closing = false
   }
 
   async init() {
@@ -116,7 +119,15 @@ export class ApiClient {
   }
 
   // ---- signed request / verified response ----
-  async request(method, path, body, retry = true, raw = false) {
+  request(method, path, body, retry = true, raw = false) {
+    const p = this.signedRequest(method, path, body, retry, raw)
+    this.inflight.add(p)
+    const done = () => this.inflight.delete(p)
+    p.then(done, done)
+    return p
+  }
+
+  async signedRequest(method, path, body, retry, raw) {
     const url = new URL(`/api/v1${path}`, this.base || globalThis.location?.origin || 'http://localhost')
     const target = this.base ? `${this.base}${url.pathname}${url.search}` : `${url.pathname}${url.search}`
     const bodyStr = body === undefined ? '' : JSON.stringify(body)
@@ -143,21 +154,30 @@ export class ApiClient {
       return { bytes, contentType: res.headers.get('content-type'), filename: (cd.match(/filename="([^"]+)"/) || [])[1] }
     }
     const data = bytes.length && isJson ? JSON.parse(new TextDecoder().decode(bytes)) : null
-    if (res.status === 401 && retry && (await this.tryRefresh())) return this.request(method, path, body, false, raw)
+    if (res.status === 401 && this.closing) throw new ApiError(res.status, data?.detail) // signing out: expected
+    if (res.status === 401 && retry && (await this.tryRefresh())) return this.signedRequest(method, path, body, false, raw)
     if (res.status === 401) this.onSessionLost()
     if (!res.ok) throw new ApiError(res.status, data?.detail)
     return data
   }
 
-  async tryRefresh() {
-    try {
-      const d = await this.plain('/auth/refresh', { body: { refresh_token: this.refresh } })
-      this.access = d.access_token
-      this.refresh = d.refresh_token
-      return true
-    } catch {
-      return false
+  // One refresh at a time. Refresh tokens are single-use and the server treats a second use of the same token as
+  // theft (it then ends every session of the user), so parallel requests that all get 401 - e.g. when the
+  // 15-minute access token expires while a page loads several lists - must share ONE refresh call.
+  tryRefresh() {
+    if (!this.refreshing) {
+      this.refreshing = (async () => {
+        try {
+          const d = await this.plain('/auth/refresh', { body: { refresh_token: this.refresh } })
+          this.access = d.access_token
+          this.refresh = d.refresh_token
+          return true
+        } catch {
+          return false
+        }
+      })().finally(() => { this.refreshing = null })
     }
+    return this.refreshing
   }
 
   get = (p) => this.request('GET', p)
@@ -177,6 +197,10 @@ export class ApiClient {
   }
 
   async logout() {
+    // Let requests the page already sent finish first (at most 5 s): revoking the signing key under them would
+    // turn them into 401s, logged by the server as signature.invalid.
+    this.closing = true
+    await Promise.race([Promise.allSettled([...this.inflight]), new Promise((r) => setTimeout(r, 5000))])
     try {
       if (this.keyId) await this.plain(`/auth/keys/${this.keyId}/revoke`, { token: this.access })
       await this.plain('/auth/logout', { token: this.access })

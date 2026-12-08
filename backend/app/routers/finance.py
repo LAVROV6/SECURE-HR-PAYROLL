@@ -13,7 +13,7 @@ Payroll formula (per employee, per run), all amounts in the same currency, round
 No tax, social-security or other statutory rule is applied automatically. Such rules are
 country-specific and must come from verified sources; enter them as DEDUCTION items.
 """
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -25,6 +25,7 @@ from ..audit import audit
 from ..db import get_db
 from ..deps import require_permission
 from ..models import Employee, PayItem, PayrollRecord, PayrollRecordItem, PayrollRun, SalaryRate, User
+from ..clock import utcnow
 
 router = APIRouter(tags=["finance"])
 CENT = Decimal("0.01")
@@ -162,7 +163,7 @@ def approve_rate(rate_id: int, body: DecisionIn, request: Request,
                                     SalaryRate.effective_from == r.effective_from).first()):
         raise HTTPException(409, "An active rate already starts on that date")
     _activate_rate(db, r)
-    r.approved_by, r.approved_at = actor.id, datetime.utcnow()
+    r.approved_by, r.approved_at = actor.id, utcnow()
     approvals.record(db, "salary_rate", r.id, "APPROVED", actor, level=1, comment=body.comment)
     audit(db, "salary_rate.approve", "SUCCESS", user=actor, request=request, resource_type="salary_rate",
           resource_id=r.id, details={"employee_id": r.employee_id}, signed=True)
@@ -180,7 +181,7 @@ def reject_rate(rate_id: int, body: RejectIn, request: Request,
         raise HTTPException(409, f"Salary change is {r.status}, not pending")
     if r.changed_by == actor.id:
         raise HTTPException(403, "Withdraw your own request instead of rejecting it")
-    r.status, r.approved_by, r.approved_at = "REJECTED", actor.id, datetime.utcnow()
+    r.status, r.approved_by, r.approved_at = "REJECTED", actor.id, utcnow()
     approvals.record(db, "salary_rate", r.id, "REJECTED", actor, comment=body.comment)
     audit(db, "salary_rate.reject", "SUCCESS", user=actor, request=request, resource_type="salary_rate",
           resource_id=r.id, signed=True)
@@ -401,7 +402,7 @@ def approve_run(run_id: int, request: Request, body: DecisionIn | None = None,
     level = run.approvals_done
     if run.approvals_done >= run.approvals_required:
         run.status = "APPROVED"
-    run.approved_by, run.approved_at = actor.id, datetime.utcnow()
+    run.approved_by, run.approved_at = actor.id, utcnow()
     approvals.record(db, "payroll_run", run.id, "APPROVED", actor, level=level, comment=body.comment if body else None)
     audit(db, "payroll_run.approve", "SUCCESS", user=actor, request=request, resource_type="payroll_run",
           resource_id=run.id, details={"level": level, "of": run.approvals_required}, signed=True)
@@ -435,7 +436,7 @@ def process_run(run_id: int, request: Request, actor=Depends(require_permission(
     run = _run_or_404(db, run_id)
     if run.status != "APPROVED":
         raise HTTPException(409, "Run must be approved first")
-    run.status, run.processed_at = "PROCESSED", datetime.utcnow()
+    run.status, run.processed_at = "PROCESSED", utcnow()
     from .payments import create_payments
     create_payments(db, run)  # same transaction: processed <=> payments exist
     approvals.record(db, "payroll_run", run.id, "PROCESSED", actor)

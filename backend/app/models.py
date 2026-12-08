@@ -1,17 +1,15 @@
-from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (JSON, Boolean, Column, Date, DateTime, ForeignKey, Integer, Numeric,
                         Index, LargeBinary, String, Table, Text, TypeDecorator, UniqueConstraint, event)
 from sqlalchemy.orm import declarative_base, relationship
 
+from .clock import utcnow  # noqa: F401  (re-exported: settings_store imports it from here)
 from .crypto import decrypt, encrypt
 
 Base = declarative_base()
 
 
-def utcnow():
-    return datetime.utcnow()
 
 
 class EncText(TypeDecorator):

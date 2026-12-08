@@ -1,7 +1,6 @@
 # 2026-12-08 | Python 3.13.18, MySQL 8.0.46, Node v22.23.5, Chrome 158.0.8127.107
-$ set -a; . ./.env.mysql-test; set +a; venv/bin/pytest -q   (MySQL 8, database hrdb_test)
+$ set -a; . ./.env.mysql-test; set +a; venv/bin/pytest -q -W error::DeprecationWarning   (MySQL 8, hrdb_test; any deprecation warning fails the run)
 ........................................................................ [ 40%]
 ........................................................................ [ 81%]
 ................................                                         [100%]
-176 passed, 1 warning in 261.29s (0:04:21)
-(the 1 warning is a Starlette deprecation notice in the test client)
+176 passed in 197.79s (0:03:17)

@@ -62,7 +62,7 @@ the column name as associated data (a value copied to another column fails to de
 
 * Audit log: `auth.password`, `auth.mfa` FAILURE, `auth.login`, `access.denied`, signed approvals.
 * `UPDATE audit_log SET action='x' WHERE id=1;` → `ERROR 1644: audit_log is append-only`.
-* Test summary slide: backend 176 tests (SQLite and MySQL), 10 signing e2e checks, 26 UI checks.
+* Test summary slide: backend 176 tests (SQLite and MySQL), 12 signing e2e checks, 26 UI checks.
 
 ## 7. Questions: likely ones
 

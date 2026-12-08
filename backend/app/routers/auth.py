@@ -1,7 +1,7 @@
 import base64
 import secrets
 import uuid
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -15,6 +15,7 @@ from ..db import get_db
 from ..deps import access_user, signed_user, user_permissions
 from ..models import MfaRecoveryCode, PasswordResetRequest, RefreshToken, User, UserPublicKey
 from ..security import DUMMY_HASH, hash_password, password_problem, verify_password
+from ..clock import utcnow
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 GENERIC = "Invalid credentials"
@@ -61,7 +62,7 @@ class ChangePasswordIn(BaseModel):
 def _register_failure(db, user):
     user.failed_count += 1
     if user.failed_count >= settings.max_failures:
-        user.locked_until = datetime.utcnow() + timedelta(minutes=settings.lock_minutes)
+        user.locked_until = utcnow() + timedelta(minutes=settings.lock_minutes)
         user.failed_count = 0
 
 
@@ -69,7 +70,7 @@ def _issue_tokens(db, user):
     access = security.create_token(user.id, user.role.name, "access", settings.access_minutes)
     raw, h = security.new_refresh_token()
     db.add(RefreshToken(user_id=user.id, token_hash=h,
-                        expires_at=datetime.utcnow() + timedelta(days=settings.refresh_days)))
+                        expires_at=utcnow() + timedelta(days=settings.refresh_days)))
     return {"access_token": access, "refresh_token": raw, "token_type": "bearer",
             "role": user.role.name, "username": user.username, "permissions": sorted(user_permissions(user)),
             "must_change_password": user.must_change_password}
@@ -94,7 +95,7 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
               failure_reason="bad credentials")
         db.commit()
         raise HTTPException(401, GENERIC)
-    locked = user.locked_until and user.locked_until > datetime.utcnow()
+    locked = user.locked_until and user.locked_until > utcnow()
     if locked or not user.is_active or not verify_password(user.password_hash, body.password):
         if not locked:
             _register_failure(db, user)
@@ -116,7 +117,7 @@ def _mfa_user(db, request, token: str, limited: bool = True) -> User:
         raise HTTPException(429, "Too many attempts")
     data = security.decode_token(token, "mfa")
     user = db.get(User, int(data["sub"])) if data else None
-    locked = user is not None and user.locked_until and user.locked_until > datetime.utcnow()
+    locked = user is not None and user.locked_until and user.locked_until > utcnow()
     if user is None or not user.is_active or locked:
         raise HTTPException(401, "Sign-in expired or not allowed: enter your password again")
     return user
@@ -147,7 +148,7 @@ def mfa_verify(body: MfaVerifyIn, request: Request, db: Session = Depends(get_db
     user = _mfa_user(db, request, body.mfa_token)
     if user.totp_secret is None:
         raise HTTPException(409, "Set up two-factor authentication first")
-    method, recovery = None, None
+    method = None
     if body.code:
         step = mfa.match_step(mfa.unseal(user.totp_secret), body.code, user.totp_last_step)
         if step is not None:
@@ -156,7 +157,7 @@ def mfa_verify(body: MfaVerifyIn, request: Request, db: Session = Depends(get_db
         h = mfa.hash_recovery(body.recovery_code)
         rc = db.query(MfaRecoveryCode).filter_by(user_id=user.id, code_hash=h, used_at=None).first()
         if rc is not None:
-            rc.used_at, method = datetime.utcnow(), "recovery_code"
+            rc.used_at, method = utcnow(), "recovery_code"
     if method is None:
         _register_failure(db, user)
         audit(db, "auth.mfa", "FAILURE", user=user, request=request, username_attempted=user.username,
@@ -172,7 +173,7 @@ def mfa_verify(body: MfaVerifyIn, request: Request, db: Session = Depends(get_db
             db.add(MfaRecoveryCode(user_id=user.id, code_hash=mfa.hash_recovery(c)))
         audit(db, "auth.mfa_enroll", "SUCCESS", user=user, request=request)
     user.failed_count = 0
-    user.last_login_at = datetime.utcnow()
+    user.last_login_at = utcnow()
     result = _issue_tokens(db, user)
     if codes:
         result["recovery_codes"] = codes  # shown once; only hashes are stored
@@ -187,18 +188,18 @@ def mfa_verify(body: MfaVerifyIn, request: Request, db: Session = Depends(get_db
 @router.post("/refresh")
 def refresh(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
     tok = db.query(RefreshToken).filter_by(token_hash=security.hash_refresh(body.refresh_token)).first()
-    if tok is None or tok.expires_at < datetime.utcnow():
+    if tok is None or tok.expires_at < utcnow():
         raise HTTPException(401, "Invalid refresh token")
     user = db.get(User, tok.user_id)
     if tok.revoked_at is not None:  # reuse of a rotated token: assume theft, revoke everything
         for t in db.query(RefreshToken).filter_by(user_id=tok.user_id, revoked_at=None):
-            t.revoked_at = datetime.utcnow()
+            t.revoked_at = utcnow()
         audit(db, "auth.token_reuse", "DENIED", user=user, request=request)
         db.commit()
         raise HTTPException(401, "Invalid refresh token")
     if user is None or not user.is_active:
         raise HTTPException(401, "Invalid refresh token")
-    tok.revoked_at = datetime.utcnow()
+    tok.revoked_at = utcnow()
     result = _issue_tokens(db, user)
     audit(db, "auth.token_refresh", "SUCCESS", user=user, request=request)
     db.commit()
@@ -208,7 +209,7 @@ def refresh(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
 @router.post("/logout")
 def logout(request: Request, user: User = Depends(access_user), db: Session = Depends(get_db)):
     for t in db.query(RefreshToken).filter_by(user_id=user.id, revoked_at=None):
-        t.revoked_at = datetime.utcnow()
+        t.revoked_at = utcnow()
     audit(db, "auth.logout", "SUCCESS", user=user, request=request)
     db.commit()
     return {"ok": True}
@@ -236,7 +237,7 @@ def revoke_key(key_id: str, request: Request, user: User = Depends(access_user),
     key = db.query(UserPublicKey).filter_by(key_id=key_id, user_id=user.id, revoked_at=None).first()
     if key is None:
         raise HTTPException(404, "Not found")
-    key.revoked_at = datetime.utcnow()
+    key.revoked_at = utcnow()
     audit(db, "auth.key_revoke", "SUCCESS", user=user, request=request, resource_type="public_key",
           resource_id=key_id)
     db.commit()

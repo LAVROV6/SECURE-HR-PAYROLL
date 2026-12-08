@@ -10,7 +10,9 @@ PASS 7. replaying an identical signed request is rejected (401)
 PASS 8. genuine response verifies; altered body and wrong-nonce replay of a response both fail
 PASS 9. audit log shows signature.invalid, signature.replay and signed approvals, with no salary amounts
 PASS 10. roles endpoint returns the permission catalogue; after logout the old signed session no longer works (401)
-All 10 end-to-end checks passed against http://127.0.0.1:8200
+PASS 11. simultaneous refreshes share ONE call (no token-reuse alarm); parallel requests with an expired token survive
+PASS 12. signing out waits for running requests: they complete, and no signature.invalid is logged
+All 12 end-to-end checks passed against http://127.0.0.1:8200
 PASS 1. login form: empty fields and wrong password give clear, generic errors
 PASS 2. 2FA: password alone is not enough; first sign-in enrols the authenticator (QR + key), a wrong code is refused, 8 recovery codes are shown once
 PASS 3. 2FA: a recovery code signs in once and is refused the second time

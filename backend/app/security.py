@@ -2,13 +2,14 @@ import hashlib
 import secrets
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
 from .config import settings
+from .clock import utcnow
 
 _ph = PasswordHasher()  # Argon2id by default
 DUMMY_HASH = _ph.hash("dummy-password-for-timing")
@@ -41,7 +42,7 @@ def password_problem(pw: str) -> str | None:
 
 
 def create_token(user_id: int, role: str, typ: str, minutes: int) -> str:
-    now = datetime.utcnow()
+    now = utcnow()
     payload = {"sub": str(user_id), "role": role, "typ": typ, "jti": uuid.uuid4().hex,
                "iat": now, "exp": now + timedelta(minutes=minutes)}
     return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
