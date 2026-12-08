@@ -1,5 +1,8 @@
 # Database schema
 
+The full MySQL DDL (all 29 tables, keys, constraints and the audit triggers) is in
+[database/schema.sql](database/schema.sql), dumped from a database migrated to the latest revision.
+
 Defined in `backend/app/models.py`, created by the Alembic migration
 `backend/migrations/versions/0001_initial_schema.py`. 🔒 = AES-256-GCM ciphertext (MySQL type `BLOB`).
 
@@ -24,7 +27,8 @@ roles ──< role_permissions >── permissions
 | `roles` | id, name | name UNIQUE |
 | `permissions` | id, code (e.g. `payroll_run:approve`) | code UNIQUE |
 | `role_permissions` | role_id, permission_id | PK(role_id, permission_id), FKs |
-| `users` | id, username, password_hash (Argon2id), role_id, is_active, failed_count, locked_until, last_login_at, created_at | username UNIQUE, FK role |
+| `users` | id, username, password_hash (Argon2id), role_id, is_active, failed_count, locked_until, last_login_at, created_at, must_change_password, employee_id, totp_secret 🔒 (2FA secret), totp_enabled, totp_last_step (replay protection) | username UNIQUE, FK role |
+| `mfa_recovery_codes` | id, user_id, code_hash (HMAC-SHA256), used_at, created_at | FK user, index user_id. Single use: `used_at` is set when a code is spent |
 | `user_public_keys` | id, user_id, key_id, public_key_pem, device_label, created_at, revoked_at | key_id UNIQUE, FK user |
 | `request_nonces` | nonce, key_id, seen_at | nonce PK (each nonce accepted once), index seen_at |
 | `refresh_tokens` | id, user_id, token_hash (SHA-256), expires_at, revoked_at | token_hash UNIQUE, FK user |

@@ -3,6 +3,11 @@
 | Symptom | Cause | Fix |
 |---|---|---|
 | Backend: `Database schema missing: run alembic upgrade head` | tables not created | `cd backend && venv/bin/alembic upgrade head` |
+| Backend: `ModuleNotFoundError: No module named 'openpyxl'` (or `fpdf`) | installed from an older `requirements.txt` | `venv/bin/pip install -r requirements-dev.txt` |
+| Sign-in: "Invalid code" although the app shows a fresh code | server or phone clock is off by more than ~30 s, or the code was already used | `timedatectl` on the server (`sudo timedatectl set-ntp true`); phone on automatic time; wait for the next code |
+| Sign-in: lost phone and recovery codes | - | another admin: *Users → Reset 2FA*; or on the server `venv/bin/python -m tools.reset_mfa USERNAME` |
+| 2FA after upgrading: `SELECT command denied ... table 'mfa_recovery_codes'` | grants not re-applied after migration 0013 | `sudo mysql < deploy/mysql_02_grants.sql` |
+| Sign-in: "Sign-in expired or not allowed" on the code page | more than 5 minutes between password and code, or the account got locked | sign in again from the password |
 | Backend: `FIELD_MASTER_KEY does not match the data in the database` | wrong/changed key in `.env` | restore the original `FIELD_MASTER_KEY` from your backup (`.env.bak-*`). **Do not** generate a new one: data encrypted with the old key would be lost |
 | Backend: `FIELD_MASTER_KEY is not set` / `JWT_SECRET must be set` | `.env` missing or incomplete | see `docs/BACKEND_SETUP.md` §3 |
 | `Access denied for user 'hr_app'@'localhost'` | password in `.env` differs from MySQL | rerun `bash deploy/setup_mysql.sh` (rotates and rewrites passwords) |

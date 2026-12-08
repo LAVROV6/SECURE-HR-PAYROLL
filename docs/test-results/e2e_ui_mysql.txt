@@ -1,0 +1,40 @@
+# 2026-12-08 | Python 3.13.18, MySQL 8.0.46, Node v22.23.5, Chrome 158.0.8127.107
+# Backend on MySQL hrdb as the least-privilege account hr_app; frontend through the Vite proxy; headless Chrome
+PASS 1. admin: password + TOTP second factor (wrong code refused), key registered, tokens issued
+PASS 2. signed GET accepted and server response signature verified in the browser code path
+PASS 3. HR sees national ID but not bank account; Finance the reverse
+PASS 4. forbidden role/endpoint combinations return 403 through the signed client
+PASS 5. payroll: salary change needs a 2nd officer; creator cannot approve the run; second officer approves; processed
+PASS 6. request whose body was altered after signing is rejected (401)
+PASS 7. replaying an identical signed request is rejected (401)
+PASS 8. genuine response verifies; altered body and wrong-nonce replay of a response both fail
+PASS 9. audit log shows signature.invalid, signature.replay and signed approvals, with no salary amounts
+PASS 10. roles endpoint returns the permission catalogue; after logout the old signed session no longer works (401)
+All 10 end-to-end checks passed against http://127.0.0.1:8200
+PASS 1. login form: empty fields and wrong password give clear, generic errors
+PASS 2. 2FA: password alone is not enough; first sign-in enrols the authenticator (QR + key), a wrong code is refused, 8 recovery codes are shown once
+PASS 3. 2FA: a recovery code signs in once and is refused the second time
+PASS 4. admin: password + authenticator code opens the admin dashboard
+PASS 5. admin: creates and renames departments; duplicate code shows a readable error
+PASS 6. admin: password policy enforced in the form; creates users, changes role, deactivates
+PASS 7. admin: permission matrix visible; own role is locked against editing
+PASS 8. admin: settings page validates policy values on the server
+PASS 9. admin: audit log lists events and filters by result; overview shows counts
+PASS 10. hr: form validation; registers employees; sees national ID but never the bank account
+PASS 11. hr: edits employee status/phone, views a record, search filters the table
+PASS 12. hr: adds two contracts and ends one with an end date
+PASS 13. hr: attendance clock-in (duplicate refused), manual entry with reason (late + overtime), absences, filters
+PASS 14. hr: leave request with live working-day count and balance; requester cannot approve it
+PASS 15. hr 2: approves the leave from the approvals inbox; balance drops to 17.0 days
+PASS 16. finance: salary validation; salary changes are submitted as PENDING
+PASS 17. finance: adds allowance, bonus, deduction and overtime (8 h x 31.25 = 250.00); deletes a wrong item
+PASS 18. finance: sees bank account but not national ID
+PASS 19. finance 2: approvals inbox shows fin1's salary changes; approves both
+PASS 20. finance 2: run calculated with correct gross/net; own run cannot be approved; duplicate period refused
+PASS 21. finance 1: approves fin2's run (budget warning shown), processes it; payment and per-employee history correct
+PASS 22. finance 1: payslip shows snapshot lines; signed PDF download works; salary history and approval trail
+PASS 23. finance 1: dashboard tiles + charts with table view; reports table; Excel export contains the right numbers
+PASS 24. finance 1: payments marked paid and reconciled; wrong statement amount is reported, not accepted
+PASS 25. employee portal: admin links account to E100; Ada sees own profile, salary, payslip PDF, attendance; requests leave
+PASS 26. no unexpected browser console or page errors
+All 26 UI checks passed against http://127.0.0.1:5280

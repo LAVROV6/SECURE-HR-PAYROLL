@@ -141,3 +141,11 @@ def test_reset_mfa_rbac_and_self_guard(users):
     assert users.admin.post(f"/users/{admin_id}/reset-mfa", {}).status_code == 400
     assert users.hr.post(f"/users/{admin_id}/reset-mfa", {}).status_code == 403
     assert users.fin.post(f"/users/{admin_id}/reset-mfa", {}).status_code == 403
+
+
+def test_setup_is_idempotent_until_enrolment_completes(env):
+    d = _password(env)
+    a = env.http.post(f"{API}/auth/mfa/setup", json={"mfa_token": d["mfa_token"]}).json()["secret"]
+    b = env.http.post(f"{API}/auth/mfa/setup", json={"mfa_token": d["mfa_token"]}).json()["secret"]
+    assert a == b  # a double request (e.g. React StrictMode) must not swap the secret behind the QR code
+    assert _verify(env, d["mfa_token"], code=mfa.hotp(a, int(env.clock()) // 30)).status_code == 200

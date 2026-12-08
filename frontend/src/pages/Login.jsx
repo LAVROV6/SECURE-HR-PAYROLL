@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { Notice, PW_HINT, strongEnough } from '../components/ui.jsx'
 import { checkReset, clearPending, loadPending, startReset } from '../lib/passwordReset.js'
@@ -104,9 +104,11 @@ function SecondFactor({ api, step, onLoggedIn, onCancel }) {
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
   const [codes, setCodes] = useState(null)
+  const started = useRef(false)
 
   useEffect(() => {
-    if (step.mfaEnrolled) return
+    if (step.mfaEnrolled || started.current) return
+    started.current = true
     api.mfaSetup(step.mfaToken).then((s) => {
       setSetup(s)
       QRCode.toDataURL(s.otpauth_uri, { margin: 1, width: 200 }).then(setQr).catch(() => {})

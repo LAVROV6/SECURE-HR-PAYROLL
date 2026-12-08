@@ -12,7 +12,7 @@ FRONT=$PWD
 BACK=$FRONT/../backend
 PY=$BACK/venv/bin/python
 TMP=$(mktemp -d)
-SHOTS=${SHOTS:-$TMP/shots}
+SHOTS=${SHOTS:-$TMP/shots}  # set SHOTS to keep the screenshots (and FAILED.png if a check fails)
 PIDS=()
 cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; rm -rf "$TMP"; }
 trap cleanup EXIT

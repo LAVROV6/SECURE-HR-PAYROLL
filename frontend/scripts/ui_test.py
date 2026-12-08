@@ -94,9 +94,28 @@ def notice(page, text):
     expect(page.locator(".notice.ok").filter(has_text=text).first).to_be_visible()
 
 
-with sync_playwright() as p:
+_page_for_failure = []
+
+
+class _ShotOnFailure:
+    """Keeps a picture of the page at the moment a check fails (exits before the browser closes)."""
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type and _page_for_failure:
+            try:
+                _page_for_failure[0].screenshot(path=f"{SHOTS}/FAILED.png", full_page=True)
+                print(f"screenshot of the failure: {SHOTS}/FAILED.png", flush=True)
+            except Exception:
+                pass
+        return False
+
+
+with sync_playwright() as p, _ShotOnFailure():
     b = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None)  # default: Playwright's Chromium
     page = b.new_page(viewport={"width": 1366, "height": 900})
+    _page_for_failure.append(page)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     # 4xx responses are expected in negative tests; anything else in the console is a defect

@@ -129,10 +129,13 @@ def mfa_setup(body: MfaSetupIn, request: Request, db: Session = Depends(get_db))
     user = _mfa_user(db, request, body.mfa_token, limited=False)  # needs a fresh factor-1 token anyway
     if user.totp_enabled:
         raise HTTPException(409, "Two-factor authentication is already set up for this account")
-    secret = mfa.new_secret()
-    user.totp_secret, user.totp_last_step = mfa.seal(secret), 0
-    audit(db, "auth.mfa_setup", "SUCCESS", user=user, request=request)
-    db.commit()
+    if user.totp_secret is not None:  # enrolment started but not finished: show the same secret again
+        secret = mfa.unseal(user.totp_secret)
+    else:
+        secret = mfa.new_secret()
+        user.totp_secret, user.totp_last_step = mfa.seal(secret), 0
+        audit(db, "auth.mfa_setup", "SUCCESS", user=user, request=request)
+        db.commit()
     return {"secret": secret, "otpauth_uri": mfa.provisioning_uri(secret, user.username, settings.mfa_issuer),
             "issuer": settings.mfa_issuer, "digits": mfa.DIGITS, "period": mfa.PERIOD}
 

@@ -36,6 +36,8 @@ GRANT SELECT, INSERT, UPDATE ON hrdb.payments TO 'hr_app'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON hrdb.department_budgets TO 'hr_app'@'localhost';
 -- migration 0012: forgot-password requests (no DELETE: rows are the reset history)
 GRANT SELECT, INSERT, UPDATE ON hrdb.password_reset_requests TO 'hr_app'@'localhost';
+-- migration 0013: two-factor recovery codes (DELETE: codes are replaced at re-enrolment and on an admin 2FA reset)
+GRANT SELECT, INSERT, UPDATE, DELETE ON hrdb.mfa_recovery_codes TO 'hr_app'@'localhost';
 
 -- Append-only audit log, enforced by the database itself (defence in depth: even an account that
 -- had UPDATE/DELETE rights could not change history through normal SQL).

@@ -1,0 +1,7 @@
+# 2026-12-08 | Python 3.13.18, MySQL 8.0.46, Node v22.23.5, Chrome 158.0.8127.107
+$ cd backend && venv/bin/pytest -q            (in-memory SQLite)
+........................................................................ [ 40%]
+........................................................................ [ 81%]
+................................                                         [100%]
+176 passed, 1 warning in 259.85s (0:04:19)
+(the 1 warning is a Starlette deprecation notice in the test client)

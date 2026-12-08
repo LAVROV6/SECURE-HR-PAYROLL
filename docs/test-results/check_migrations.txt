@@ -1,0 +1,4 @@
+# 2026-12-08 | Python 3.13.18, MySQL 8.0.46, Node v22.23.5, Chrome 158.0.8127.107
+$ bash backend/tools/check_migrations.sh
+No new upgrade operations detected.
+upgrade from 0001 with data: OK (rows kept, permissions granted, payments/departments/history back-filled, 2FA removed by 0011 and restored by 0013)
